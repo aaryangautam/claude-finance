@@ -66,6 +66,21 @@ vault/Finance/  ◀── plan ─┤  Budget Schema.md   categories, planned am
 - Plaid returns about 24 months of transactions at most, often less. Older history comes from the optional CSV
   importers (`finance backfill`).
 
+**Getting your keys:**
+
+1. Sign up at [dashboard.plaid.com](https://dashboard.plaid.com). A personal sign-up is fine for sandbox.
+2. Open **Developers → Keys**. Copy the `client_id` and the **Sandbox** secret into `.env` as `PLAID_CLIENT_ID` and
+   `PLAID_SECRET`, with `PLAID_ENV=sandbox`.
+3. For real data, apply for Production in the dashboard. Request `transactions`, plus `investments` (holdings) and
+   `liabilities` (card statements and due dates for the Cards page) if you want those pages. Once you're approved,
+   swap in the **Production** secret and set `PLAID_ENV=production`. The client_id stays the same; each environment
+   has its own secret.
+4. You don't need a webhook or a server: the app pulls on demand, and Link runs on `localhost`. This repo sets no
+   OAuth `redirect_uri`. If a bank's OAuth flow refuses to finish without one, add an allowed redirect URI in the
+   dashboard and pass it in `create_link_token` (`finance/plaid_client.py`).
+
+The access token for each linked bank is written to `.env` by the Link page. Never commit `.env`.
+
 Plaid is the only required source. Everything else is optional: a [provider](#adding-a-data-source) for an API Plaid
 doesn't cover, or a [CSV import](#csv-backfill-optional) for anything without an API.
 

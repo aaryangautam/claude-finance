@@ -102,6 +102,19 @@ days = 90
   settings and set `WISE_PRIVATE_KEY_PATH` in `.env`. For some EU/UK residents Wise limits what personal tokens can
   read at all. If statements come back 403 even with a key, download statement CSVs from Wise and import them with
   `finance backfill wise <file>.csv`.
+
+  Making the key pair (macOS and Linux ship `openssl`):
+
+  ```bash
+  mkdir -p ~/.config/finance && cd ~/.config/finance
+  openssl genrsa -out wise_private.pem 2048
+  openssl rsa -pubout -in wise_private.pem -out wise_public.pem
+  chmod 600 wise_private.pem
+  ```
+
+  Upload `wise_public.pem` in Wise's API token settings (the public keys section), then put
+  `WISE_PRIVATE_KEY_PATH=/Users/<you>/.config/finance/wise_private.pem` (the absolute path) in `.env`. Keep the
+  private key out of the repo.
 - Wise accounts get ids `wise_<currency>` when your Budget Schema has them (role `fx_hub`); otherwise they show up as
   provisional `wise:<balance id>` rows to map once.
 
@@ -117,6 +130,30 @@ days = 90
 | [Claude Code](https://claude.com/claude-code), signed in | The skills (categorizing, building your plan, review notes), the Ask page and the connector | `npm i -g @anthropic-ai/claude-code` or the installer, then `claude` and `/login` |
 | Node 20+ | **Only** to change the web UI. The built app ships in the repo | |
 | Obsidian | Optional. The plan is plain Markdown, so any folder and editor work | |
+
+### Installing the tools
+
+1. **Command-line basics.** macOS: `xcode-select --install` (git, and a compiler some packages may want). Linux:
+   your package manager's `git` and `curl`.
+2. **uv:**
+   ```bash
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ```
+   Open a new terminal, then check with `uv --version`. You don't need to install Python: `uv sync` downloads 3.12
+   when the system doesn't have it.
+3. **Claude Code:** install it with the official installer from [claude.com/claude-code](https://claude.com/claude-code)
+   (or `npm install -g @anthropic-ai/claude-code` if you already have Node). Then:
+   ```bash
+   claude          # first run: type /login and sign in with your Claude account
+   ```
+   `claude --version` should work in a new terminal. The Ask page finds `claude` on your PATH or in
+   `~/.local/bin`.
+4. **Node 20+**, only if you'll change the web UI: from [nodejs.org](https://nodejs.org) or `brew install node`. Then
+   `cd web && npm ci` once.
+5. **Claude Desktop** (optional, for the connector): from [claude.com/download](https://claude.com/download).
+
+Nothing else is needed: no database server (SQLite is built into Python) and no Docker. Exchange rates come from
+frankfurter.app with no key, and Plaid Link loads its script from Plaid's CDN in your browser.
 
 ### Install
 

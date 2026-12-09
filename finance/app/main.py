@@ -5,24 +5,26 @@ Access tokens are written to .env and never rendered. Nothing here can initiate 
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .. import accounts as acct_mod
+from . import sync_job
+from .api import router as api_router
+from .queries import last_sync
 from .. import config as cfgmod
 from ..db import open_db
 from ..linking import register_item
-from ..pipeline.categorize import unclear_queue
-from ..planner import month as month_plan
-from ..planner.common import PlannerError
 from ..plaid_client import PlaidClient, PlaidError
 from ..vault import SchemaError, load_budget_schema
 
 app = FastAPI(title="Finance")
+app.include_router(api_router)
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 
@@ -30,16 +32,18 @@ def cfg():
     return cfgmod.load()
 
 
+@app.post("/sync")
+def sync_now():
+    c = cfg()
+    sync_job.start(c.root)
+    return RedirectResponse("/", status_code=303)
+
+
 def schema_or_none(c):
     try:
         return load_budget_schema(c.budget_schema_path)
     except SchemaError:
         return None
-
-
-@app.get("/", response_class=HTMLResponse)
-def home():
-    return RedirectResponse("/dashboard")
 
 
 # --- Accounts / Link ---------------------------------------------------------
@@ -108,46 +112,35 @@ def accounts_map(old_id: str = Form(...), new_id: str = Form(...)):
 
 
 # --- Dashboard -----------------------------------------------------------------
-@app.get("/dashboard", response_class=HTMLResponse)
-def dashboard(request: Request, month: str | None = None):
-    c = cfg()
-    conn = open_db(c.db_path, ro=True) if c.db_path.exists() else open_db(c.db_path)
-    s = schema_or_none(c)
-    month = month or date.today().strftime("%Y-%m")
-    cats, uncategorized, plan_error, plan = [], 0.0, None, None
-    if s:
-        try:
-            plan = month_plan.build(conn, s, month, income_category=c.income_category)
-        except PlannerError as e:
-            plan_error = str(e)
-    if plan:
-        cats = [dict(id=l.id, group=l.group, type=l.type, planned=l.planned_usd, actual=l.actual_usd,
-                     pct=l.pct_used, projected=l.projected_usd, paid=l.paid, reimbursed=l.reimbursed_usd)
-                for l in plan.lines]
-        uncategorized = plan.uncategorized_usd
-    nw = conn.execute("SELECT date, net_worth_usd, assets_usd, liabilities_usd FROM v_net_worth ORDER BY date").fetchall()
-    income = month_plan.income_history(conn, s, income_category=c.income_category) if s else []
-    months = [r[0] for r in conn.execute("SELECT DISTINCT substr(date,1,7) FROM transactions ORDER BY 1 DESC")]
-    return templates.TemplateResponse(
-        request,
-        "dashboard.html",
-        dict(
-            month=month, months=months, cats=cats, uncategorized=uncategorized, net_worth=[dict(r) for r in nw],
-            income=income, planned_net=s.planned_net if s else None, schema_ok=s is not None,
-            plan_error=plan_error, totals=plan.totals if plan else None,
-        ),
-    )
+@app.get("/dashboard")
+def dashboard_moved():
+    return RedirectResponse("/", status_code=308)
 
 
-@app.get("/unclear", response_class=HTMLResponse)
-def unclear(request: Request, month: str | None = None):
-    c = cfg()
-    conn = open_db(c.db_path, ro=True)
-    rows = unclear_queue(conn, c, month)
-    return templates.TemplateResponse(request, "unclear.html", dict(rows=rows, month=month, threshold=c.unclear_threshold))
+@app.get("/unclear")
+def unclear_moved():
+    return RedirectResponse("/review", status_code=308)
 
 
 @app.get("/api/health")
 def health():
     c = cfg()
     return JSONResponse({"db": c.db_path.exists(), "schema": schema_or_none(c) is not None})
+
+
+# --- React app ------------------------------------------------------------------
+# Built by `npm run build` in web/ into web_dist/, committed, so `finance app` needs no Node.
+WEB_DIST = Path(__file__).parent / "web_dist"
+if (WEB_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="assets")
+
+
+@app.get("/{path:path}", response_class=HTMLResponse, include_in_schema=False)
+def web_app(path: str):
+    """Every other path is a page of the React app (it routes in the browser)."""
+    if path.startswith("api/"):
+        raise HTTPException(404)
+    index = WEB_DIST / "index.html"
+    if not index.exists():
+        return HTMLResponse("<p>The web app isn't built. Run <code>npm install && npm run build</code> in <code>web/</code>.</p>", 503)
+    return FileResponse(index, headers={"Cache-Control": "no-cache"})  # always pick up a new build

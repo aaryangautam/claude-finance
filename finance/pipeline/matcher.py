@@ -159,14 +159,14 @@ def run(conn: sqlite3.Connection, schema: BudgetSchema, window_days: int, tolera
                     liab_ids = by_id[in_id] if by_id else [in_id]
                     qs = ",".join("?" for _ in liab_ids)
                     conn.execute(
-                        f"UPDATE transactions SET is_transfer=1, transfer_group_id=?, updated_at=datetime('now') WHERE id IN ({qs})",
+                        f"UPDATE transactions SET is_transfer=1, needs_review=0, review_reason=NULL, transfer_group_id=?, updated_at=datetime('now') WHERE id IN ({qs})",
                         (gid, *liab_ids),
                     )
                     conn.execute("UPDATE transactions SET transfer_group_id=? WHERE id=?", (gid, out_id))
                     stats["flagged"] += len(liab_ids)
                 else:
                     conn.execute(
-                        "UPDATE transactions SET is_transfer=1, transfer_group_id=?, updated_at=datetime('now') WHERE id IN (?, ?)",
+                        "UPDATE transactions SET is_transfer=1, needs_review=0, review_reason=NULL, transfer_group_id=?, updated_at=datetime('now') WHERE id IN (?, ?)",
                         (gid, out_id, in_id),
                     )
                     stats["flagged"] += 2
@@ -180,6 +180,12 @@ def run(conn: sqlite3.Connection, schema: BudgetSchema, window_days: int, tolera
 
     stats["groups"] += _match_investment_deposits(conn, schema, pairs, tolerance_usd, exclude)
     stats["prehistory_payments"] = _prehistory_card_payments(conn, schema)
+
+    # A leg flagged while it waited for its counterpart (a card payment that posted before the bank debit) is
+    # paired now: drop the stale flag. Rows paired before this fix are cleared here too.
+    conn.execute("UPDATE transactions SET needs_review=0, review_reason=NULL WHERE is_transfer=1 AND needs_review=1 "
+                 "AND (review_reason LIKE '%hub outflow%' OR review_reason LIKE '%transfer leg%')")
+    conn.commit()
 
     # Unmatched expected legs -> review queue. Never guess.
     stats["unmatched_review"] = _flag_unmatched(conn, schema, transfer_patterns)
@@ -206,7 +212,7 @@ def _match_investment_deposits(conn: sqlite3.Connection, schema: BudgetSchema, p
         for out_id, inv_id in _match_legs([o for o in outs if o["id"] not in used], ins, INVEST_WINDOW_DAYS, tol, after_only=True):
             used.add(out_id)
             conn.execute(
-                "UPDATE transactions SET is_transfer=1, transfer_group_id=?, category=?, category_source='rule', "
+                "UPDATE transactions SET is_transfer=1, needs_review=0, review_reason=NULL, transfer_group_id=?, category=?, category_source='rule', "
                 "category_confidence=1.0, updated_at=datetime('now') WHERE id=?",
                 (f"inv:{p.b}:{inv_id}", p.category, out_id),
             )
@@ -231,7 +237,7 @@ def _prehistory_card_payments(conn: sqlite3.Connection, schema: BudgetSchema) ->
         for r in rows:
             if _looks_like_payment(r["merchant_raw"]):
                 conn.execute(
-                    "UPDATE transactions SET is_transfer=1, transfer_group_id='prehistory', updated_at=datetime('now') WHERE id=?",
+                    "UPDATE transactions SET is_transfer=1, needs_review=0, review_reason=NULL, transfer_group_id='prehistory', updated_at=datetime('now') WHERE id=?",
                     (r["id"],),
                 )
                 n += 1

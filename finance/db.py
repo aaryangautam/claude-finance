@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,33 +15,73 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _wal(conn: sqlite3.Connection) -> None:
+    """WAL is stored in the file, so it's set once. Switching to it needs a moment of exclusive access and doesn't
+    wait for the busy timeout: when several processes create the db at the same instant, retry briefly."""
+    if conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+        return
+    for _ in range(100):
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError:
+            time.sleep(0.05)
+    conn.execute("PRAGMA journal_mode=WAL")  # one last try: raise loudly if it still can't
+
+
 def connect(db_path: Path, ro: bool = False) -> sqlite3.Connection:
     if ro:
         if not db_path.exists():
             raise FileNotFoundError(f"database not found: {db_path}")
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     else:
-        conn = sqlite3.connect(db_path)
-        conn.execute("PRAGMA journal_mode=WAL")
+        conn = sqlite3.connect(db_path, timeout=30)
+        _wal(conn)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
 
+def _statements(sql: str) -> list[str]:
+    """Split a migration into complete statements (views and strings may hold semicolons)."""
+    out, buf = [], ""
+    for line in sql.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            if buf.strip():
+                out.append(buf)
+            buf = ""
+    if buf.strip():
+        out.append(buf)
+    return out
+
+
 def migrate(conn: sqlite3.Connection) -> list[str]:
-    """Apply any migrations/NNN_*.sql not yet recorded in schema_version. Returns names applied."""
+    """Apply any migrations/NNN_*.sql not yet recorded in schema_version. Returns names applied.
+
+    Safe when several processes open the db at once (the web app's parallel requests, the daily job): each
+    migration runs under a write lock and re-checks schema_version inside it, so a second opener waits and skips."""
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))"
     )
-    applied = {r[0] for r in conn.execute("SELECT version FROM schema_version")}
+    conn.commit()
     done = []
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
         version = int(path.name.split("_", 1)[0])
-        if version in applied:
+        if conn.execute("SELECT 1 FROM schema_version WHERE version=?", (version,)).fetchone():
             continue
-        conn.executescript(path.read_text())
-        conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (version,))
-        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if conn.execute("SELECT 1 FROM schema_version WHERE version=?", (version,)).fetchone():
+                conn.rollback()
+                continue
+            for stmt in _statements(path.read_text()):
+                conn.execute(stmt)
+            conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (version,))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         done.append(path.name)
     return done
 

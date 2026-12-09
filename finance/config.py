@@ -96,6 +96,17 @@ class Config:
         z = self.raw.get("reimbursements", {}).get("zelle", {})
         return {k.lower(): (v or None) for k, v in z.items()}
 
+    def assistant_context(self) -> str:
+        """Optional facts about the user for Claude (the Ask page and the MCP server): `[assistant] context` in
+        config.toml plus the body of the vault note `About Me.md`, if present. Empty when neither exists."""
+        parts = [str(self.raw.get("assistant", {}).get("context") or "").strip()]
+        note = self.vault_finance / "About Me.md"
+        if note.exists():
+            import frontmatter
+
+            parts.append(frontmatter.load(note).content.strip())
+        return "\n".join(p for p in parts if p)
+
     @property
     def link_institutions(self) -> list[str]:
         """Labels offered in the Plaid Link dropdown; each becomes an Item name and its PLAID_TOKEN_<LABEL> key."""

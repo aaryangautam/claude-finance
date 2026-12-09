@@ -39,8 +39,38 @@ uv run finance forecast [--months 6]     # cash flow (blend), projected hub bala
 uv run finance review YYYY-MM [--force]  # writes Finance/Reviews/YYYY-MM.md + review_log row; refuses to overwrite
    /finance-review-commentary YYYY-MM    # (Claude Code skill) fills ## Commentary from the review's tables only
 uv run finance install-schedule [--dry-run|--uninstall|--cron]   # daily sync+categorize, weekly snapshot
+uv run finance mcp                       # read-only MCP server for Claude Desktop / Claude Code (stdio)
 uv run pytest
 ```
+
+## Web app (React)
+
+`uv run finance app` serves the React app at http://localhost:8765 (Home, Transactions, Review, Budget, Cash flow,
+Net worth, Recurring, Goals, Reviews, Investments, Cards, Retirement, Ask) plus the server-rendered Accounts / Link
+page. Source lives in `web/` (Vite + React + TypeScript, TanStack Query/Table, ECharts); `npm run build` there
+writes the bundle into `finance/app/web_dist/`, which is committed so running the app needs no Node. While
+developing: `uv run finance app` in one terminal, `cd web && npm run dev` in another (Vite on :5173 proxies `/api`
+to :8765). After changing anything in `web/src`, rebuild and commit `web_dist`.
+
+The JSON API is `finance/app/api.py` (queries in `finance/app/queries.py`); it never moves money. Writes are
+limited to categories (this transaction, or every time for a merchant), transfer marks, notes, card offers and
+manual credit usage, and manual asset values.
+
+## Claude connector (MCP)
+
+`finance mcp` serves read-only tools to Claude: `schema`, `query` (one SELECT; read-only connection plus an
+authorizer that denies every non-read operation; 500-row cap), the same summaries the web app shows (month_plan,
+cash_flow, net_worth, recurring, goals, investments, cards, retirement) and `list_notes` / `read_note` for the
+vault Finance notes. Optional user context for Claude comes from `[assistant] context` in config.toml and the
+vault note `About Me.md`; nothing about the user is hardcoded.
+
+## Ask Claude page
+
+`/ask` in the web app runs the user's own Claude Code CLI (`claude -p`, stream-json) with only the Finance MCP
+server attached (`--strict-mcp-config`), no built-in tools (`--tools ""`) and `dontAsk` permissions, so it can read
+and nothing else. It authenticates with the user's `claude` login, so usage counts toward their Claude plan;
+`finance/ask.py` strips ANTHROPIC_API_KEY and friends from the CLI's environment so API billing can't kick in.
+If the CLI isn't signed in, the page says to run `claude` and `/login`.
 
 ## Data model (sign convention: amount > 0 = money INTO the account)
 
@@ -49,6 +79,10 @@ uv run pytest
   `category` is a schema id; `category_source` ∈ user|rule|llm|plaid; `needs_review` + `review_reason` = unmatched transfer legs.
 - `merchant_map` — `merchant_norm → category`. `source='user'` rows are never overwritten.
 - `balance_snapshots` / `holdings_snapshots` — weekly; liabilities stored negative. Net worth history exists only from the first snapshot on.
+- `card_status` (Plaid liabilities: statement, due date, APR), `card_offers` (typed in), `benefit_usage` (credits marked used by hand).
+  The benefits catalog is vault notes `Cards/<Card>.md` (`finance/cards.py`); amounts marked `verify: true` are unconfirmed.
+- `manual_assets` / `manual_asset_values` — car, property, an unlinked 401(k): dated values entered by hand; net worth adds the value current on each date (liabilities flagged, counted negative).
+- `Retirement Plan.md` (vault) — retirement assumptions, accounts (bank-feed id or `manual:<id>`), optional pensions; `planner/retirement.py` projects it. Examples of both notes live in `examples/`.
 - `investment_transactions`, `prices`, `fx_rates` (`EURUSD`, source ecb or a provider name), `review_log`, `plaid_items`, `sync_runs`.
 
 Views:
@@ -91,11 +125,11 @@ SELECT date, account_id, amount_usd, merchant_raw, review_reason FROM transactio
 
 ## Layout
 
-`finance/` package: `config.py` `db.py` `vault.py` `plaid_client.py` `fx.py` `accounts.py` `linking.py` `snapshot.py` `schedule.py` `cli.py`;
-`ingest/plaid_sync.py` `ingest/csv_backfill/`; `providers/` (`base.py` contract, `sync.py` storage, `wise.py`); `pipeline/normalize.py` `matcher.py` `categorize.py`; `app/`;
-`planner/month.py` (plan vs actual, used by `/dashboard`) `forecast.py` (blend: planned until 3 complete months of actuals,
+`finance/` package: `config.py` `db.py` `net.py` `vault.py` `plaid_client.py` `fx.py` `accounts.py` `assets.py` `cards.py` `linking.py` `snapshot.py` `schedule.py` `mcp_server.py` `ask.py` `cli.py`;
+`ingest/plaid_sync.py` `ingest/csv_backfill/`; `providers/` (`base.py` contract, `sync.py` storage, `wise.py`); `pipeline/normalize.py` `matcher.py` `categorize.py`; `app/` (`main.py`, `api.py`, `queries.py`, `sync_job.py`, `web_dist/`);
+`planner/month.py` (plan vs actual) `forecast.py` (blend: planned until 3 complete months of actuals,
 then trailing 3-month avg) `goals.py` (waterfall simulation + goal projections; `progress_source` = account id or allocation
-category id; null = "not yet trackable") `review.py`.
+category id; null = "not yet trackable") `review.py` `home.py` `cashflow.py` `networth.py` `recurring.py` `investments.py` `retirement.py`.
 `migrations/*.sql` applied in order by `db.migrate`. Schema changes = new migration file, never edit 001.
 `work/` holds the categorization handoff files; `exports/` the one-time CSVs. Gitignored: those, `.env`, `config.toml`, `vault/` and the db.
 Skills live in `.claude/skills/`: `finance-categorize`, `finance-review-commentary`, `finance-budget-schema-ingestion`, `finance-investment-strategy-ingestion`.

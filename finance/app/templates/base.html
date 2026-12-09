@@ -24,9 +24,10 @@
 </head>
 <body>
 <nav>
-  <a href="/dashboard" class="{{ 'active' if active=='dashboard' }}">Dashboard</a>
+  <a href="/">Home</a>
+  <a href="/transactions">Transactions</a>
+  <a href="/review">Review</a>
   <a href="/accounts" class="{{ 'active' if active=='accounts' }}">Accounts / Link</a>
-  <a href="/unclear" class="{{ 'active' if active=='unclear' }}">Unclear queue</a>
 </nav>
 <main>
 {% block content %}{% endblock %}

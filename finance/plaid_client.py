@@ -22,6 +22,7 @@ from plaid.model.transactions_sync_request import TransactionsSyncRequest
 from plaid.model.transactions_sync_request_options import TransactionsSyncRequestOptions
 
 from .config import Config
+from .net import CONNECT_TIMEOUT_S, READ_TIMEOUT_S
 
 ENVS = {"sandbox": plaid.Environment.Sandbox, "production": plaid.Environment.Production}
 
@@ -43,6 +44,22 @@ def _wrap(e: plaid.ApiException) -> PlaidError:
         return PlaidError("UNKNOWN", str(e))
 
 
+class _TimeoutApiClient(plaid.ApiClient):
+    """plaid-python sets no timeout by default, so a dropped connection hangs forever. Every request gets
+    (connect, read) timeouts, and network failures become PlaidError("NETWORK") so one unreachable
+    institution is recorded and skipped instead of aborting or freezing the whole run."""
+
+    def request(self, method, url, query_params=None, headers=None, post_params=None, body=None,
+                _preload_content=True, _request_timeout=None):
+        import urllib3
+
+        try:
+            return super().request(method, url, query_params, headers, post_params, body, _preload_content,
+                                   _request_timeout or (CONNECT_TIMEOUT_S, READ_TIMEOUT_S))
+        except (urllib3.exceptions.HTTPError, OSError) as e:
+            raise PlaidError("NETWORK", f"{type(e).__name__}: {str(e)[:200]}") from e
+
+
 class PlaidClient:
     def __init__(self, cfg: Config):
         env = cfg.secret("PLAID_ENV").lower()
@@ -53,7 +70,7 @@ class PlaidClient:
             host=ENVS[env],
             api_key={"clientId": cfg.secret("PLAID_CLIENT_ID"), "secret": cfg.secret("PLAID_SECRET")},
         )
-        self.api = plaid_api.PlaidApi(plaid.ApiClient(configuration))
+        self.api = plaid_api.PlaidApi(_TimeoutApiClient(configuration))
 
     # --- Link -------------------------------------------------------------
     def create_link_token(self, user_id: str, access_token: str | None = None, days_requested: int = 730) -> str:

@@ -69,3 +69,20 @@ def test_starter_schema_is_valid():
     s = load_budget_schema(ROOT / "examples" / "Budget Schema.md")
     assert s.accounts_by_role("hub")[0].id == "checking"
     assert [r.kind for r in parse_waterfall(s)] == ["baseline", "hold", "sink"]
+
+
+def test_example_card_and_retirement_notes_parse(cfg, conn, schema):
+    import shutil
+
+    from finance.cards import load_cards
+    from finance.config import ROOT
+    from finance.planner import retirement as R
+
+    cards = load_cards(ROOT / "examples" / "Cards")
+    assert cards and all(b.verify for b in cards[0].benefits)
+    from tests.conftest import add_fx
+
+    add_fx(conn, "2026-10", 1.10)  # the fixture schema has EUR categories; spending defaults from it
+    shutil.copy(ROOT / "examples" / "Retirement Plan.md", cfg.vault_finance / R.NOTE)
+    plan = R.load(cfg.vault_finance / R.NOTE, conn, schema)
+    assert {"birth_year", "retirement_age"} <= set(plan["missing"])  # placeholders, not someone's real numbers

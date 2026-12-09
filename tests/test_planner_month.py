@@ -79,23 +79,9 @@ def test_uncategorized_and_bad_month(conn, schema):
         month_plan.build(conn, schema, "2026-13", today=date(2026, 11, 5))
 
 
-def test_dashboard_uses_planner(conn, schema, cfg, monkeypatch):
-    from starlette.requests import Request
-
-    from finance.app import main
-
-    seed_month(conn, "2026-09")
-    monkeypatch.setattr(main, "cfg", lambda: cfg)
-    resp = main.dashboard(Request({"type": "http", "method": "GET", "path": "/dashboard", "headers": [], "query_string": b""}), month="2026-09")
-    html = resp.body.decode()
-    assert "housing_rent" in html and "1650.00" in html and "95%" in html
-
-
-def test_dashboard_reports_missing_rate(conn, schema, cfg, monkeypatch):
-    from starlette.requests import Request
-
-    from finance.app import main
-
-    monkeypatch.setattr(main, "cfg", lambda: cfg)
-    resp = main.dashboard(Request({"type": "http", "method": "GET", "path": "/dashboard", "headers": [], "query_string": b""}), month="2026-10")
-    assert "no EURUSD (ecb) rate" in resp.body.decode()
+def test_uncategorized_counts_outflows_only(conn, schema):
+    add_fx(conn, "2026-11", 1.10)
+    add_tx(conn, "card_dining", "2026-11-10", -3.58, "OH HI")
+    add_tx(conn, "card_travel", "2026-11-30", 2500.00, "AUTOPAY PAYMENT - THANK YOU")  # hub leg not posted yet
+    p = month_plan.build(conn, schema, "2026-11", today=date(2026, 12, 1))
+    assert p.uncategorized_usd == 3.58

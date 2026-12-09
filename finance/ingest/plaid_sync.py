@@ -184,6 +184,35 @@ def sync_investments(conn: sqlite3.Connection, client: PlaidClient, cfg: Config,
         return dict(stats)
 
 
+def sync_liabilities(conn: sqlite3.Connection, client: PlaidClient, cfg: Config, item: sqlite3.Row) -> dict:
+    """Credit card statement details (statement balance, due date, minimum, last payment, APR, limit) for the card
+    dashboard. Only for items whose products include liabilities."""
+    products = json.loads(item["products"] or "[]")
+    if "liabilities" not in products:
+        return {"skipped": True}
+    data = client.liabilities(cfg.secret(item["token_env_key"]))
+    limits = {a["account_id"]: (a.get("balances") or {}) for a in data.get("accounts", [])}
+    n = 0
+    for c in (data.get("liabilities") or {}).get("credit") or []:
+        aid = _account_row_id(conn, c["account_id"])
+        if not aid:
+            continue
+        bal = limits.get(c["account_id"], {})
+        aprs = c.get("aprs") or []
+        purchase = next((a.get("apr_percentage") for a in aprs if a.get("apr_type") == "purchase_apr"), None)
+        d = lambda v: v.isoformat() if hasattr(v, "isoformat") else v  # noqa: E731
+        conn.execute(
+            "INSERT OR REPLACE INTO card_status (account_id, as_of, current_balance, credit_limit, statement_balance, statement_date, "
+            "due_date, minimum_payment, last_payment_amount, last_payment_date, purchase_apr, is_overdue) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (aid, date.today().isoformat(), bal.get("current"), bal.get("limit"), c.get("last_statement_balance"),
+             d(c.get("last_statement_issue_date")), d(c.get("next_payment_due_date")), c.get("minimum_payment_amount"),
+             c.get("last_payment_amount"), d(c.get("last_payment_date")), purchase, int(bool(c.get("is_overdue")))),
+        )
+        n += 1
+    conn.commit()
+    return {"cards": n}
+
+
 def sync_all(conn: sqlite3.Connection, cfg: Config, client: PlaidClient | None = None, only: str | None = None) -> dict[str, dict]:
     client = client or PlaidClient(cfg)
     items = conn.execute("SELECT * FROM plaid_items ORDER BY institution").fetchall()
@@ -199,6 +228,9 @@ def sync_all(conn: sqlite3.Connection, cfg: Config, client: PlaidClient | None =
             inv = sync_investments(conn, client, cfg, item)
             if not inv.get("skipped"):
                 results[item["institution"]]["investments"] = inv
+            liab = sync_liabilities(conn, client, cfg, item)
+            if not liab.get("skipped"):
+                results[item["institution"]]["cards"] = liab
         except PlaidError as e:
             errors.append(f"{item['institution']}: {e}")
             results[item["institution"]] = {"error": str(e)}

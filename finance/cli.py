@@ -56,11 +56,20 @@ def cmd_status(args):
         print(f"  {r['started']} {r['source']:<24} +{r['added']} ~{r['modified']} -{r['removed']}  {r['error'] or ''}")
 
 
+def _wait_online(cfg) -> None:
+    from .net import wait_for_dns
+
+    host = "production.plaid.com" if cfg.secret("PLAID_ENV").lower() == "production" else "sandbox.plaid.com"
+    if not wait_for_dns(host):
+        print(f"warning: {host} still unresolvable after waiting; continuing (each source will record its error)")
+
+
 def cmd_sync(args):
     from . import providers
     from .providers import sync as provider_sync
 
     cfg = _cfg()
+    _wait_online(cfg)
     conn = open_db(cfg.db_path)
     names = list(providers.configured(cfg))
     if args.source not in ("plaid", "all", *names):
@@ -96,6 +105,7 @@ def cmd_snapshot(args):
     from . import snapshot
 
     cfg = _cfg()
+    _wait_online(cfg)
     conn = open_db(cfg.db_path)
     print(snapshot.run(conn, cfg, notify=not args.no_notify))
 
@@ -278,7 +288,16 @@ def cmd_install_schedule(args):
     print("logs: ~/Library/Logs/finance-sync.log, ~/Library/Logs/finance-snapshot.log")
 
 
+def cmd_mcp(args):
+    from .mcp_server import main as serve
+
+    serve()
+
+
 def main(argv=None):
+    from .net import install_default_timeout
+
+    install_default_timeout()
     p = argparse.ArgumentParser(prog="finance")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -339,6 +358,8 @@ def main(argv=None):
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--reload", action="store_true")
     s.set_defaults(fn=cmd_app)
+
+    sub.add_parser("mcp", help="read-only MCP server for Claude (stdio)").set_defaults(fn=cmd_mcp)
 
     s = sub.add_parser("plan", help="month plan vs actual per schema category")
     s.add_argument("--month", help="YYYY-MM (default: this month)")

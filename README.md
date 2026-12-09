@@ -7,7 +7,8 @@ other API takes a small provider class) plug in alongside it. Deterministic Pyth
 transfers between your own accounts, categorizes what it already knows and aggregates spending against a plan. Claude
 handles only the parts that need judgment: categorizing merchants it hasn't seen before, interviewing you to build the
 budget plan, and writing a short commentary on each monthly review. It reads small handoff files and the review
-tables, never your raw transaction log.
+tables, never your raw transaction log. A local web app shows where everything stands, and a read-only connector lets
+Claude answer ad hoc questions about your data.
 
 > **Not financial advice.** This is a bookkeeping and planning tool. It records *your* plan and shows how your actual
 > numbers compare to it. Nothing in this repo, including the bundled Claude skills, recommends securities, trades or
@@ -28,7 +29,9 @@ Plaid + providers ──sync──▶ finance.db (SQLite: ground truth)
 vault/Finance/  ◀── plan ─┤  Budget Schema.md   categories, planned amounts, account roles, savings waterfall
  (Obsidian or a           │  Goals/*.md         targets, priorities, progress source
   plain folder)           │  Reviews/YYYY-MM.md `finance review` writes the tables, /finance-review-commentary the notes
-                          └──▶ localhost dashboard (`finance app`): Plaid Link, account mapping, plan vs actual, net worth
+                          │  Cards/*.md, Retirement Plan.md   card benefits catalog, retirement assumptions
+                          ├──▶ web app (`finance app`, localhost:8765): budget, cash flow, net worth, cards, retirement…
+                          └──▶ `finance mcp`: read-only connector for Claude Desktop / Claude Code, and the app's Ask page
 ```
 
 - **`finance.db`** is the only source of truth for what happened. `v_spending`, `v_budget` and `v_net_worth` are the
@@ -182,6 +185,107 @@ Times and the job label prefix live in `config.toml [schedule]`, and logs go to 
 scheduled jobs never call an LLM. Unknown merchants pile up in `work/uncategorized.json` until you next run
 `/finance-categorize`. `finance install-schedule --uninstall` removes the jobs.
 
+## The web app
+
+```bash
+uv run finance app            # http://127.0.0.1:8765
+```
+
+The app is a React build that ships inside the Python package, so you don't need Node to run it. It only listens
+on 127.0.0.1.
+
+| Page | What it shows |
+|---|---|
+| **Home** | Left to spend this month and the review inbox (what needs a decision) |
+| **Transactions** | Search and filter everything. Fix a category for one transaction or for the merchant every time, mark a transfer, add a note |
+| **Review** | The unclear queue: uncategorized merchants, low-confidence guesses, unmatched transfer legs |
+| **Budget** | Plan vs actual per Budget Schema category, with pace for the rest of the month |
+| **Cash flow** | Income, spending and saving by month. Trends per category |
+| **Net worth** | Balances over time, including history rebuilt from transactions before the first snapshot (marked estimated), and manual assets |
+| **Recurring** | Detected bills, subscriptions and pay, with the projected checking balance for the next 60 days |
+| **Goals** | The savings order, where the next 6 months' surplus goes, and progress on each goal note |
+| **Reviews** | Generated monthly reviews. Generate a new one here |
+| **Investments** | Value, holdings by class, uninvested cash, deposits and dividends |
+| **Cards** | Statement balance and due date, benefit credits used vs available this period, merchant offers |
+| **Retirement** | A projection of your Retirement Plan note: balances by age, target, gap, Monte Carlo band, what-ifs |
+| **Ask** | Questions in plain English, answered by Claude from your data (see below) |
+
+The **Accounts** page (`/accounts`) handles Plaid Link, re-auth and account mapping. The app's only writes are
+categories, transfer marks, notes, card offers and credit usage, and manual asset values. Nothing in it can move money.
+
+Every page's header shows how fresh the data is and has a **Sync now** button, which runs `finance sync all` and then `finance categorize run` in the
+background. Network calls have timeouts, so an unattended run that wakes up offline fails cleanly instead of hanging.
+
+### Cards
+
+Plaid's `liabilities` product supplies statement balance, due date, minimum payment and APR. The **benefits
+catalog** comes from you: one vault note per card in `Finance/Cards/<Card>.md`, listing each credit, its amount and
+period, and the text of the statement credit the issuer posts. Usage is read from those credits. Credits that never
+show up on a statement (e.g. cash in a partner app) are marked used by hand. Card terms change often, so mark any
+amount you haven't confirmed with `verify: true`. The page flags those amounts.
+`examples/Cards/Example Travel Card.md` is a template. Merchant offers aren't readable from any bank API: add the ones
+you enroll in on the page, and it tracks qualifying spend.
+
+### Manual assets and retirement
+
+**Manual assets** (Net worth page) cover what no feed reports: a car, property, an unlinked 401(k), a loan to family.
+Each value is dated, and net worth uses the value that was current on each date.
+
+The **Retirement** tab projects the vault note `Retirement Plan.md` (template: `examples/Retirement Plan.md`): birth
+year, retirement age, spending, return assumptions and accounts. Accounts take their balance from a linked account or
+a `manual:<id>` asset, with contribution schedules by age and an optional future employer plan that the page solves
+the gap for. Income can be Social Security or other fixed income. Optional pension formulas are built in (a
+final-pay "high-3" pension and a points-based reserve pension) for those they apply to; none is assumed. Everything is
+in today's dollars and taxes aren't modeled. The tab shows the consequences of your own assumptions. It is not advice.
+
+## Ask Claude, and connecting Claude
+
+### The Ask page: how billing works
+
+The **Ask** page runs the Claude Code CLI already on your machine (`claude -p`). It doesn't call the Anthropic API
+itself and doesn't need an API key:
+
+- It uses your own `claude` login, so questions count toward **your Claude plan's usage**, the same as a Claude Code
+  session. Before launching the CLI, the app strips `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`
+  and the Bedrock/Vertex switches from its environment, so a stray key in your shell can't silently move the cost to
+  an API account. If your `claude` login itself is an API (Console) account, usage is billed there.
+- The CLI runs with **only** the Finance connector (`--strict-mcp-config`), **no** built-in tools (no shell, no file
+  edits, no web) and `dontAsk` permissions. It can read your finance data and nothing else.
+- If the CLI isn't installed or signed in, the page says so. Run `claude`, then `/login`.
+- Your questions, and the query results Claude reads to answer them, go to Anthropic like any other Claude
+  conversation. Everything else stays local.
+
+### The connector (MCP) for Claude Desktop and Claude Code
+
+`finance mcp` is a read-only MCP server (stdio). It offers `query` (one SELECT statement, run on a read-only
+connection with an authorizer that denies every non-read operation; 500-row cap), the summaries the app shows
+(`month_plan`, `cash_flow`, `net_worth`, `recurring`, `goals`, `investments`, `cards`, `retirement`), `schema`, and
+`list_notes` / `read_note` for the vault Finance notes.
+
+Claude Code (user scope, so it works from any folder):
+
+```bash
+claude mcp add --scope user Finance -- uv run --directory /absolute/path/to/claude-finance finance mcp
+```
+
+Claude Desktop: add this to `claude_desktop_config.json` (Settings → Developer → Edit Config), using absolute paths
+(`which uv` gives the first one), then restart the app:
+
+```json
+{
+  "mcpServers": {
+    "Finance": {
+      "command": "/absolute/path/to/uv",
+      "args": ["run", "--directory", "/absolute/path/to/claude-finance", "finance", "mcp"]
+    }
+  }
+}
+```
+
+**Telling Claude about yourself.** Nothing about you is built in. Facts Claude should know when answering (e.g. "my
+card annual fees are waived", "rent is paid in EUR, pay in USD") go in `[assistant] context` in `config.toml`, or in
+a vault note `About Me.md` in the Finance folder. Both the Ask page and the connector include them.
+
 ## Money-flow model (read this before linking)
 
 The transfer matcher works from the account `role`s in the Budget Schema and assumes a **single-hub** setup:
@@ -289,7 +393,11 @@ rows. Run `finance categorize run --rematch` afterwards so transfers are matched
 
 ```bash
 uv run pytest
+cd web && npm ci && npm run build         # after changing web/src: rebuilds finance/app/web_dist (committed)
 ```
+
+While working on the UI, run `uv run finance app` in one terminal and `cd web && npm run dev` in another. Vite
+serves on :5173 and proxies `/api` to the app.
 
 `CLAUDE.md` documents the data model, sign convention, views and standing rules for Claude Code sessions in this repo.
 Schema changes go in a new `migrations/NNN_*.sql` file. Never edit `001_init.sql`.

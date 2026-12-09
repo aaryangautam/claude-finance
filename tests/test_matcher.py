@@ -125,3 +125,21 @@ def test_card_payment_before_hub_history_is_a_transfer(conn, schema, cfg):
     _run(conn, schema, cfg)
     r = _tx(conn, old)
     assert (r["is_transfer"], r["needs_review"]) == (1, 0)
+
+
+def test_pairing_clears_a_flag_set_while_waiting(conn, schema, cfg):
+    # the card side posts first and gets flagged; the bank debit arrives a day later and pairs with it
+    card = add_tx(conn, "card_travel", "2026-11-30", 2500.00, "AUTOPAY PAYMENT - THANK YOU")
+    _run(conn, schema, cfg)
+    assert _tx(conn, card)["needs_review"] == 1
+    add_tx(conn, "checking", "2026-12-01", -2500.00, "AMEX EPAYMENT ACH PMT")
+    _run(conn, schema, cfg)
+    r = _tx(conn, card)
+    assert (r["is_transfer"], r["needs_review"], r["review_reason"]) == (1, 0, None)
+
+
+def test_stale_flag_on_an_already_paired_leg_is_cleared(conn, schema, cfg):
+    t = add_tx(conn, "card_everyday", "2026-11-04", 150.00, "AUTOPAY PAYMENT - THANK YOU", is_transfer=1, transfer_group_id="g1",
+               needs_review=1, review_reason="inflow with no matching hub outflow")
+    _run(conn, schema, cfg)
+    assert _tx(conn, t)["needs_review"] == 0

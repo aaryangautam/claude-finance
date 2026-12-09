@@ -114,6 +114,12 @@ other_income_category = "income_other"
 # module = "my_providers.mybroker:MyBrokerProvider"
 # token_env = "MYBROKER_TOKEN"
 
+[assistant]
+# Optional facts about you that Claude should know when answering on the Ask page and through the MCP connector,
+# e.g. "Card annual fees are waived for me." or "Rent is paid in EUR; I'm paid in USD." You can also (or instead)
+# keep them in a vault note `About Me.md` in the Finance folder. Leave empty for none.
+context = ""
+
 [snapshot]
 log = "~/Library/Logs/finance-snapshot.log"
 

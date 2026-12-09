@@ -104,7 +104,9 @@ def build(conn: sqlite3.Connection, schema: BudgetSchema, month: str, today: dat
         (hub, income_category, month),
     ).fetchone()[0]
     uncategorized = conn.execute(
-        "SELECT COALESCE(SUM(spend_usd),0) FROM v_spending WHERE month=? AND category IS NULL", (month,)
+        # outflows only: an uncategorized inflow (a card payment whose hub leg hasn't posted yet, a payback
+        # awaiting its category) isn't spending and would otherwise cancel real uncategorized spend
+        "SELECT COALESCE(SUM(spend_usd),0) FROM v_spending WHERE month=? AND category IS NULL AND spend_usd>0", (month,)
     ).fetchone()[0]
 
     planned_net = round(schema.planned_net, 2)

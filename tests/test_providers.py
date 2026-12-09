@@ -108,5 +108,5 @@ def test_migration_moves_wise_balance_ids(tmp_path):
         c.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (int(f.name[:3]),))
     c.execute("INSERT INTO accounts (id, institution, wise_balance_id, type, currency) VALUES ('wise_eur','Wise','77','wise_eur','EUR')")
     c.commit()
-    assert migrate(c) == ["003_providers.sql"]
+    assert migrate(c)[0] == "003_providers.sql"
     assert tuple(c.execute("SELECT provider, provider_account_id, wise_balance_id FROM accounts").fetchone()) == ("wise", "77", None)

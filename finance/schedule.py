@@ -1,6 +1,7 @@
 """`finance install-schedule`: the two scheduled jobs, rendered from config.toml [schedule] for this checkout.
 
-  sync      daily: `finance sync all && finance categorize run` (no LLM; unknown merchants wait for /finance-categorize)
+  sync      daily: `finance sync all ; finance categorize run` (categorize runs even if one source failed). No LLM:
+            unknown merchants wait for /finance-categorize.
   snapshot  weekly: balances + holdings -> snapshots
 
 macOS: writes LaunchAgents and loads them with launchctl. Elsewhere: `--cron` prints equivalent crontab lines.
@@ -33,7 +34,7 @@ def _jobs(cfg: Config) -> dict[str, dict]:
     uv, root = _uv(), str(cfg.root)
     run = f"{shlex.quote(uv)} run --directory {shlex.quote(root)} finance"
     return {
-        "sync": dict(cmd=f"{run} sync all && {run} categorize run",
+        "sync": dict(cmd=f"{run} sync all ; {run} categorize run",  # categorize even if one source failed
                      when={"Hour": int(s.get("sync_hour", 6)), "Minute": int(s.get("sync_minute", 30))}),
         "snapshot": dict(cmd=f"{run} snapshot",
                          when={"Weekday": int(s.get("snapshot_weekday", 0)), "Hour": int(s.get("snapshot_hour", 9)),

@@ -100,7 +100,7 @@ def _balance(conn: sqlite3.Connection, source: str) -> tuple[float | None, str |
 
 def load(path: Path, conn: sqlite3.Connection, schema: BudgetSchema) -> dict:
     if not path.exists():
-        raise RetirementError(f"missing note {path.name}")
+        raise RetirementError(f"missing note {path.name}: copy examples/Retirement Plan.md into your vault Finance folder and fill it in")
     fm = frontmatter.load(path).metadata or {}
     planned = schema.planned_by_category()
     buckets = []

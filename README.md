@@ -92,16 +92,44 @@ days = 90
 
 ## Setup
 
-Requires macOS or Linux, Python 3.12+, [uv](https://docs.astral.sh/uv/) and
-[Claude Code](https://claude.com/claude-code).
+### Requirements
+
+| Need | Why | Get it |
+|---|---|---|
+| macOS or Linux | Scheduling uses launchd (macOS) or cron (Linux) | |
+| [uv](https://docs.astral.sh/uv/) | Installs Python 3.12 and every dependency into `.venv`; you don't need your own Python | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+| Plaid API keys | The bank feed ([see above](#before-you-start-plaid-access)); sandbox keys are enough to try it | [dashboard.plaid.com](https://dashboard.plaid.com) → Developers → Keys |
+| [Claude Code](https://claude.com/claude-code), signed in | The skills (categorizing, building your plan, review notes), the Ask page and the connector | `npm i -g @anthropic-ai/claude-code` or the installer, then `claude` and `/login` |
+| Node 20+ | **Only** to change the web UI. The built app ships in the repo | |
+| Obsidian | Optional. The plan is plain Markdown, so any folder and editor work | |
+
+### Install
 
 ```bash
-git clone <this repo> claude-finance && cd claude-finance
-uv sync
+git clone https://github.com/aaryangautam/claude-finance.git && cd claude-finance
+uv sync                                   # creates .venv with Python 3.12 and all dependencies
 cp config.example.toml config.toml        # paths, payroll/transfer descriptor patterns, payback senders
-cp .env.example .env                      # PLAID_CLIENT_ID, PLAID_SECRET, PLAID_ENV=sandbox (+ any provider tokens)
-uv run finance init                       # creates finance.db, vault/Finance/ with a starter Budget Schema
+cp .env.example .env                      # then fill in PLAID_CLIENT_ID and PLAID_SECRET; keep PLAID_ENV=sandbox for now
+uv run finance init                       # creates finance.db and vault/Finance/ with a starter Budget Schema
 ```
+
+`finance init` is safe to re-run. It applies new migrations, leaves your notes alone and reports anything wrong with
+the Budget Schema and goals. Every command is `uv run finance <command>`; `uv run finance --help` lists them.
+
+### Try it in sandbox first (about 10 minutes)
+
+With sandbox keys in `.env`, you can run the whole loop on Plaid's fake bank before you apply for Production:
+
+```bash
+uv run finance link-sandbox               # links a test Item ("First Platypus Bank")
+uv run finance accounts list              # map its accounts: uv run finance accounts map plaid:<id> checking
+uv run finance sync all && uv run finance categorize run
+uv run finance app                        # open http://127.0.0.1:8765
+```
+
+When you're ready for real data, set `PLAID_ENV=production` and your Production secret in `.env`. Then delete
+`finance.db`, the `PLAID_TOKEN_*` lines in `.env` and `work/` so no sandbox data mixes in, run `uv run finance init`
+again and follow the steps below.
 
 `config.toml`, `.env`, `finance.db`, `vault/`, `work/` and `exports/` are all gitignored. Your data never leaves
 your machine except as API calls to Plaid, the providers you enable and the ECB rate service (frankfurter.app).
@@ -135,6 +163,10 @@ In sandbox you can skip the browser:
 uv run finance link-sandbox   # links Plaid's "First Platypus Bank" test Item
 uv run finance accounts list
 ```
+
+In Production, Link asks to share `investments` and `liabilities` where the institution supports them. Those
+products (holdings, and card statements and due dates for the Cards page) must also be enabled for your app in the
+Plaid dashboard. Transactions work without them.
 
 ### 3. First sync and categorization
 
@@ -184,6 +216,46 @@ uv run finance install-schedule --cron    # Linux: print equivalent crontab line
 Times and the job label prefix live in `config.toml [schedule]`, and logs go to `~/Library/Logs/finance-*.log`. The
 scheduled jobs never call an LLM. Unknown merchants pile up in `work/uncategorized.json` until you next run
 `/finance-categorize`. `finance install-schedule --uninstall` removes the jobs.
+
+The web app isn't scheduled. Start it with `uv run finance app` whenever you want to look, and stop it with Ctrl-C.
+
+### 6. Optional extras
+
+Turn these on when you want them. Each is independent:
+
+| Feature | Setup |
+|---|---|
+| **Cards page: benefits** | Copy `examples/Cards/Example Travel Card.md` to `vault/Finance/Cards/<Card name>.md`, one per card. Set `account` to the card's Budget Schema id, then replace the benefits with your card's current terms. Keep `verify: true` on anything you haven't confirmed. Statement balances and due dates need only Plaid `liabilities` |
+| **Retirement tab** | Copy `examples/Retirement Plan.md` to `vault/Finance/Retirement Plan.md` and fill in the placeholders. The tab lists anything still missing |
+| **Manual assets** | Net worth page → *Manual assets & debts*: a car, property, a 401(k) that isn't linked. Give the Retirement Plan a `manual:<id>` source to use one there |
+| **Ask page** | Nothing to set up if `claude` is installed and signed in. Questions count toward your Claude plan ([details](#the-ask-page-how-billing-works)) |
+| **Claude Desktop / Claude Code connector** | One command or one config entry ([below](#the-connector-mcp-for-claude-desktop-and-claude-code)) |
+| **Facts Claude should know about you** | `[assistant] context` in `config.toml`, or a vault note `About Me.md` |
+| **Wise or another API** | [Bundled Wise provider](#bundled-provider-wise-optional), or [add a provider](#adding-a-data-source) |
+| **History older than Plaid's** | [CSV backfill](#csv-backfill-optional) |
+
+### Keeping it up to date
+
+```bash
+git pull && uv sync && uv run finance init  # new code, dependencies and migrations; your data is untouched
+uv run finance install-schedule             # only if the scheduled commands changed (it rewrites the jobs)
+```
+
+Your data, config and notes are gitignored, so `git pull` never touches them.
+
+### Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `uv run finance status` shows an Item as `login_required` | The bank wants you to sign in again: Accounts page → **Re-auth** |
+| Accounts listed as `plaid:<id>` / UNMAPPED | Map them on the Accounts page or with `finance accounts map` to a Budget Schema account id, so roles and transfers work |
+| Card payments or transfers counted as spending | Add their descriptors under `[matcher.transfer_patterns]` in `config.toml`, then `finance categorize run --rematch` |
+| Pay not recognized as income | `[income] payroll_patterns` in `config.toml` |
+| A bank doesn't appear in Link | Some large banks need OAuth registration on your Plaid account first; check the institution's status in the Plaid dashboard |
+| Ask page: "Claude Code CLI not found" or "not signed in" | Install Claude Code, run `claude`, then `/login` |
+| Connector doesn't show up in Claude Desktop | Use absolute paths in the config (`which uv`) and fully quit and reopen Desktop |
+| Scheduled sync didn't run | `~/Library/Logs/finance-sync.log` (macOS); `finance install-schedule --dry-run` shows what's installed |
+| Header says "Data is out of date" | Press **Sync now**, or check the log above for the error |
 
 ## The web app
 

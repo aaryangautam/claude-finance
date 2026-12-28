@@ -2,7 +2,7 @@ export type Category = { id: string; group: string; type: string };
 export type Account = { id: string; institution: string; name: string | null; role: string; currency: string };
 export type SyncInfo = { oldest_source_sync: string | null; newest_txn: string | null; stale: boolean; errors: [string, string][] };
 export type SyncJob = { running: boolean; started: string | null; finished: string | null; ok: boolean | null; step: string | null; error: string | null };
-export type Meta = { build: string | null; categories: Category[]; accounts: Account[]; review_count: number; per_transaction_patterns: string[]; sync: SyncInfo; sync_job: SyncJob };
+export type Meta = { build: string | null; categories: Category[]; accounts: Account[]; review_count: number; per_transaction_patterns: string[]; accounts_attention: number; sync: SyncInfo; sync_job: SyncJob };
 
 export type Txn = {
   id: number; date: string; account_id: string; institution: string | null; account_name: string | null;
@@ -154,6 +154,16 @@ async function askStream(question: string, session_id: string | null, onEvent: (
   }
 }
 
+export type BankAccount = {
+  id: string; name: string; type: string; role: string | null; currency: string; balance_usd: number | null; ready: boolean;
+  suggested: { role: string; id: string; existing: string | null } | null;
+};
+export type Bank = {
+  item_id: string | null; institution: string; state: "ok" | "reconnect" | "relink" | "error"; error: string | null;
+  last_synced: string | null; products: string[]; accounts: BankAccount[];
+};
+export type Connections = { banks: Bank[]; roles: { id: string; label: string; help: string }[]; open_accounts: { id: string; institution: string; role: string }[]; test_mode: boolean; schema_error: string | null };
+
 export type ReviewMeta = { month: string; generated_at: string; totals: Record<string, number>; has_commentary: boolean };
 
 export type TxnEdit = { category?: string; subcategory?: string | null; scope?: "txn" | "merchant"; transfer?: boolean; note?: string };
@@ -204,6 +214,11 @@ export const api = {
   },
   askStatus: () => call<AskStatus>("/api/ask/status"),
   ask: askStream,
+  connections: () => call<Connections>("/api/connections"),
+  linkToken: (item_id?: string) => call<{ link_token: string }>("/api/connections/link-token", { method: "POST", body: JSON.stringify({ item_id: item_id ?? null }) }),
+  exchange: (public_token: string) => call<{ institution: string; item_id: string; relinked: boolean }>("/api/connections/exchange", { method: "POST", body: JSON.stringify({ public_token }) }),
+  reconnected: (item_id: string) => call<{ ok: boolean }>("/api/connections/reconnected", { method: "POST", body: JSON.stringify({ item_id }) }),
+  setupAccount: (account_id: string, new_id: string, role: string) => call<{ id: string }>("/api/accounts/setup", { method: "POST", body: JSON.stringify({ account_id, new_id, role }) }),
   reviews: () => call<{ reviews: ReviewMeta[] }>("/api/reviews"),
   review: (month: string) => call<ReviewMeta & { markdown: string }>(`/api/reviews/${month}`),
   generateReview: (month: string, force = false) => call<ReviewMeta>("/api/reviews", { method: "POST", body: JSON.stringify({ month, force }) }),

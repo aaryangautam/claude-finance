@@ -36,6 +36,8 @@ accounts:                  # ids the pipeline uses; roles drive transfer netting
   - {id: student_loan, institution: My Lender, role: liability, currency: USD}
   - {id: roth_ira, institution: My Broker, role: ira, currency: USD}
   - {id: brokerage, institution: My Broker, role: brokerage, currency: USD}
+  # Payment apps (Venmo, PayPal): role p2p. The Accounts page can add this line for you.
+  # - {id: venmo, institution: Venmo, role: p2p, currency: USD}
   # Wise users: one fx_hub account per balance currency, ids wise_<currency>.
   # - {id: wise_usd, institution: Wise, role: fx_hub, currency: USD}
   # - {id: wise_eur, institution: Wise, role: fx_hub, currency: EUR}

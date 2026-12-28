@@ -11,7 +11,7 @@ from datetime import date
 from .config import Config
 from .db import sync_run
 from .fx import to_usd_rate
-from .ingest.plaid_sync import register_accounts
+from .ingest.plaid_sync import item_token, register_accounts
 from .plaid_client import PlaidClient, PlaidError
 from .providers import Provider
 from .providers import load as load_providers
@@ -31,7 +31,7 @@ def snapshot_plaid(conn: sqlite3.Connection, cfg: Config, client: PlaidClient, t
     errors = []
     for item in conn.execute("SELECT * FROM plaid_items").fetchall():
         try:
-            token = cfg.secret(item["token_env_key"])
+            token = item_token(cfg, item)
             accounts = client.balances(token)
             register_accounts(conn, item["item_id"], item["institution"], accounts)
             for a in accounts:

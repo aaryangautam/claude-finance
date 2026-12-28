@@ -91,7 +91,7 @@ export default function NetWorth() {
           </div>
         )}
       </div>
-      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))" }}>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(320px, 100%), 1fr))" }}>
         {table("Assets", assets)}
         {table("Debts", debts)}
       </div>

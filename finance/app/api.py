@@ -53,6 +53,7 @@ def meta(c=Depends(get_cfg)):
         accounts=accounts,
         review_count=queries.review_count(conn, c.unclear_threshold),
         per_transaction_patterns=c.per_transaction_patterns,
+        accounts_attention=conn.execute("SELECT COUNT(*) FROM plaid_items WHERE status!='ok'").fetchone()[0],
         build=web_build(),
         sync=queries.last_sync(conn),
         sync_job=sync_job.status(),

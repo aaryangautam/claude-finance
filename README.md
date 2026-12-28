@@ -79,7 +79,7 @@ vault/Finance/  ◀── plan ─┤  Budget Schema.md   categories, planned am
    OAuth `redirect_uri`. If a bank's OAuth flow refuses to finish without one, add an allowed redirect URI in the
    dashboard and pass it in `create_link_token` (`finance/plaid_client.py`).
 
-The access token for each linked bank is written to `.env` by the Link page. Never commit `.env`.
+The access token for each linked bank is written to `.env` by the Accounts page. Never commit `.env`.
 
 Plaid is the only required source. Everything else is optional: a [provider](#adding-a-data-source) for an API Plaid
 doesn't cover, or a [CSV import](#csv-backfill-optional) for anything without an API.
@@ -174,9 +174,8 @@ With sandbox keys in `.env`, you can run the whole loop on Plaid's fake bank bef
 
 ```bash
 uv run finance link-sandbox               # links a test Item ("First Platypus Bank")
-uv run finance accounts list              # map its accounts: uv run finance accounts map plaid:<id> checking
-uv run finance sync all && uv run finance categorize run
-uv run finance app                        # open http://127.0.0.1:8765
+uv run finance app                        # open http://127.0.0.1:8765/accounts and set up its accounts
+uv run finance sync all && uv run finance categorize run   # or press Sync now in the app
 ```
 
 When you're ready for real data, set `PLAID_ENV=production` and your Production secret in `.env`. Then delete
@@ -204,16 +203,28 @@ To keep the plan in Obsidian, point `[paths] vault_finance` in `config.toml` at 
 uv run finance app            # http://127.0.0.1:8765/accounts
 ```
 
-Choose a label from the dropdown (`[link] institutions` in `config.toml`; the label names the Item and its
-`PLAID_TOKEN_<LABEL>` key in `.env`) and click **Link**. Plaid Link lets you search for any institution it supports.
-New accounts show up as provisional `plaid:<id>` rows. Map each one to an account id from your Budget Schema, on the
-page or with `uv run finance accounts map plaid:<id> checking`.
+Click **Connect a bank**, search for any bank, card or payment app and sign in to it in Plaid's window. Plaid reports
+which institution you signed in to, and that names the connection and its `PLAID_TOKEN_<NAME>` key in `.env`. Each new
+account then asks what it is:
+
+- **An account already in your plan.** Pick its Budget Schema id (your main checking account is always one of these).
+- **Not in the plan yet.** Say what it's for and give it a short name. **Save account** adds one line to the `accounts:`
+  list in your Budget Schema note and leaves the rest of the note alone.
+
+Transactions are imported once the last account of a bank is saved. In the terminal, `uv run finance accounts map
+plaid:<id> checking` does the same for an id the note already has.
+
+**One connection per institution.** A connection that works is never replaced, and one bank's token never overwrites
+another's. If linking fails partway, nothing is saved. If a connection is lost (its token is gone or Plaid no longer
+accepts it), the page says **Disconnected**; **Connect again** keeps the accounts, history and categories, and the next
+sync matches Plaid's new transaction ids to the rows you already have. The exception is a bank with investment history:
+it can't be moved to a new connection yet, and the page says so without changing anything.
 
 In sandbox you can skip the browser:
 
 ```bash
 uv run finance link-sandbox   # links Plaid's "First Platypus Bank" test Item
-uv run finance accounts list
+uv run finance accounts list  # its accounts, as plaid:<id> until they're set up
 ```
 
 In Production, Link asks to share `investments` and `liabilities` where the institution supports them. Those
@@ -299,9 +310,11 @@ Your data, config and notes are gitignored, so `git pull` never touches them.
 
 | Symptom | Fix |
 |---|---|
-| `uv run finance status` shows an Item as `login_required` | The bank wants you to sign in again: Accounts page → **Re-auth** |
-| Accounts listed as `plaid:<id>` / UNMAPPED | Map them on the Accounts page or with `finance accounts map` to a Budget Schema account id, so roles and transfers work |
+| The header says a bank needs attention, or `finance status` shows `login_required` | Accounts page → **Sign in again** (the bank wants a new login) or **Connect again** (the connection is gone) |
+| Linking failed with "database is locked", or a bank stopped syncing right after you linked another one | A bug in versions before the Accounts page rebuild: a label picked twice overwrote the first bank's token. Update, restart `finance app`, then **Connect a bank** and sign in to the bank that stopped. Its accounts and history are kept |
+| Accounts listed as `plaid:<id>` / UNMAPPED | Set them up on the Accounts page (or `finance accounts map` to a Budget Schema account id), so roles and transfers work |
 | Card payments or transfers counted as spending | Add their descriptors under `[matcher.transfer_patterns]` in `config.toml`, then `finance categorize run --rematch` |
+| Venmo payments counted twice | Link the app and give it the `p2p` role; add the wording of the bank or card line to `[matcher] p2p_funding_patterns` |
 | Pay not recognized as income | `[income] payroll_patterns` in `config.toml` |
 | A bank doesn't appear in Link | Some large banks need OAuth registration on your Plaid account first; check the institution's status in the Plaid dashboard |
 | Ask page: "Claude Code CLI not found" or "not signed in" | Install Claude Code, run `claude`, then `/login` |
@@ -334,11 +347,14 @@ on 127.0.0.1.
 | **Retirement** | A projection of your Retirement Plan note: balances by age, target, gap, Monte Carlo band, what-ifs |
 | **Ask** | Questions in plain English, answered by Claude from your data (see below) |
 
-The **Accounts** page (`/accounts`) handles Plaid Link, re-auth and account mapping. The app's only writes are
-categories, transfer marks, notes, card offers and credit usage, and manual asset values. Nothing in it can move money.
+The **Accounts** page (`/accounts`) connects banks through Plaid, says in plain words what each one needs, and sets up new
+accounts. The app's only writes are categories, transfer marks, notes, card offers and credit usage, manual asset
+values, bank connections (tokens go to `.env`) and new lines in the Budget Schema's `accounts:` list. Nothing in it can
+move money.
 
 Every page's header shows how fresh the data is and has a **Sync now** button, which runs `finance sync all` and then `finance categorize run` in the
-background. Network calls have timeouts, so an unattended run that wakes up offline fails cleanly instead of hanging.
+background. If one bank fails, the others still sync, providers still run and
+categorization still happens; the page says which one needs you. Network calls have timeouts, so an unattended run that wakes up offline fails cleanly instead of hanging.
 
 ### Cards
 
@@ -425,6 +441,10 @@ The transfer matcher works from the account `role`s in the Budget Schema and ass
     Same-day principal and interest lines are summed first.
 - **`fx_hub`** accounts (multi-currency balances such as Wise, one account per currency) also net with each other
   (currency conversions), with an allowance of 1.5% for conversion fees.
+- **`p2p`** accounts (payment apps such as Venmo): a payment funded by your bank or card appears twice, once in the app and
+  once as a funding line on the hub or card. The funding line (`[matcher] p2p_funding_patterns`) is hidden and the
+  payment in the app counts, because it says who and what for. Money you receive is a payback to net against a category,
+  never income, and cash-outs to a bank are transfers. Each payment is categorized on its own.
 - **Not handled automatically:** transfers between two non-hub accounts (a card paid from savings, brokerage → IRA),
   two checking accounts, or a partner's joint account. Mark those with `finance categorize transfer --txn <id>`, or
   give the second checking account the `savings` role if money only moves hub ↔ it.

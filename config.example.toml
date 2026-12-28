@@ -13,11 +13,6 @@ db = "finance.db"
 work = "work"
 exports = "exports"
 
-[link]
-# Institutions offered in the Plaid Link dropdown on the Accounts page. The label only names the Item and its
-# .env token key (PLAID_TOKEN_<LABEL>); Plaid Link itself lets you search for any institution it supports.
-institutions = ["Checking Bank", "Credit Card", "Brokerage"]
-
 [categorizer]
 # Below this confidence a merchant lands in the unclear queue instead of being applied.
 unclear_threshold = 0.8
@@ -32,6 +27,10 @@ per_transaction_patterns = ["ZELLE", "VENMO"]
 window_days = 5
 # Tolerance in USD after FX, for Wise legs where rates round.
 amount_tolerance_usd = 1.00
+# Hub or card lines that only fund a payment made from a payment app (an account with role p2p in the Budget Schema).
+# Each is matched to the payment in the app, which is the one that counts. Unused until you have a p2p account.
+# Add your app's or card's wording, e.g. "PAYPAL", "CASH APP".
+p2p_funding_patterns = ["VENMO", "AMEX SEND"]
 
 [matcher.transfer_patterns]
 # Substrings in a HUB-account descriptor that mark it as a transfer leg. An outflow matching one of these that

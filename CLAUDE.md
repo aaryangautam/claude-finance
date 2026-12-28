@@ -21,9 +21,9 @@ transfer netting, categorization, aggregation. Claude reasons over the notes in 
 uv run finance init                      # migrate db, create the vault folder + starter schema, validate notes
 uv run finance status                    # items, accounts, counts, last runs
 uv run finance schema                    # parsed Budget Schema
-uv run finance app                       # localhost:8765 — Plaid Link, account mapping, dashboard, unclear queue
+uv run finance app                       # localhost:8765 — the web app, including connecting banks and setting up accounts
 uv run finance link-sandbox              # PLAID_ENV=sandbox: link a test Item without the browser
-uv run finance sync all|plaid|<provider> # ingest (plaid: --item <label>; providers: --days N); providers = [providers.<name>] in config.toml
+uv run finance sync all|plaid|<provider> # ingest (plaid: --item <institution>; providers: --days N); providers = [providers.<name>] in config.toml
 uv run finance snapshot                  # balances + holdings (launchd runs this weekly)
 uv run finance categorize run            # matcher → normalize → rules → merchant_map → work/uncategorized.json
    /finance-categorize                   # (Claude Code skill) → work/categorized.json
@@ -32,7 +32,7 @@ uv run finance categorize unclear [--month YYYY-MM]
 uv run finance categorize correct "<Merchant Norm>" <category_id>   # user entry, wins permanently
 uv run finance categorize correct --txn <id> <category_id>          # one transaction only (Zelle, split paybacks)
 uv run finance categorize transfer --txn <id>                       # one-off move between own accounts (survives --rematch)
-uv run finance accounts map plaid:<id> checking                     # once per account after first link
+uv run finance accounts map plaid:<id> checking                     # once per account (or Save account on the Accounts page)
 uv run finance backfill generic exports/bank.csv --account checking --dry-run   # optional, history beyond Plaid's window
 uv run finance plan [--month YYYY-MM]    # plan vs actual per category (EUR at month ECB rate, pace, paid flags)
 uv run finance forecast [--months 6]     # cash flow (blend), projected hub balance, waterfall, goal projections
@@ -46,15 +46,15 @@ uv run pytest
 ## Web app (React)
 
 `uv run finance app` serves the React app at http://localhost:8765 (Home, Transactions, Review, Budget, Cash flow,
-Net worth, Recurring, Goals, Reviews, Investments, Cards, Retirement, Ask) plus the server-rendered Accounts / Link
-page. Source lives in `web/` (Vite + React + TypeScript, TanStack Query/Table, ECharts); `npm run build` there
+Net worth, Recurring, Goals, Reviews, Investments, Cards, Retirement, Ask, Accounts). Source lives in `web/` (Vite + React + TypeScript, TanStack Query/Table, ECharts); `npm run build` there
 writes the bundle into `finance/app/web_dist/`, which is committed so running the app needs no Node. While
 developing: `uv run finance app` in one terminal, `cd web && npm run dev` in another (Vite on :5173 proxies `/api`
 to :8765). After changing anything in `web/src`, rebuild and commit `web_dist`.
 
 The JSON API is `finance/app/api.py` (queries in `finance/app/queries.py`); it never moves money. Writes are
 limited to categories (this transaction, or every time for a merchant), transfer marks, notes, card offers and
-manual credit usage, and manual asset values.
+manual credit usage, manual asset values, bank connections (tokens to `.env`, never returned) and new accounts (one line
+in the Budget Schema note).
 
 ## Claude connector (MCP)
 
@@ -104,8 +104,19 @@ Inflows on any account whose `counterparty` or description matches `config.toml 
 category `reimbursement_category` (or `[reimbursements.categories]`), never income. The Zelle rule runs first.
 Zelle into the hub from senders in `config.toml [reimbursements.zelle]` → `is_reimbursement=1`, netted against the mapped category;
 an empty mapping leaves the category NULL with `needs_review=1` for a per-transaction pick.
+Payment apps such as Venmo (account role `p2p`): a payment funded by a bank or card appears on both sides; the funding line
+(`[matcher] p2p_funding_patterns`) is flagged as the transfer and the payment in the app is the spending. Money received
+is a payback (`is_reimbursement=1`), never income; cash-outs are transfers. Each payment is categorized on its own.
 Merchants matching `[categorizer] per_transaction_patterns` (Zelle) are never merchant-mapped or sent to the LLM; they wait in
 `categorize unclear` by transaction id. `category_source='user_txn'` marks a one-transaction correction; merchant-level corrections skip it.
+
+## Linking
+
+`finance/linking.py` takes the institution from Plaid, never from the page. One token per institution; a working link is never
+replaced; a failure rolls back, releases the write lock and removes the unsaved Item. Linking a bank again after its token was
+lost replaces the item, keeps the account ids, and the next sync adopts the existing transactions (`plaid_sync._adopt`).
+The Accounts page is `finance/app/connections.py` + `web/src/pages/Accounts.tsx`: "Save account" matches an account to one the
+Budget Schema already lists, or adds one line to the note's `accounts:` list, then maps the db row (`accounts.setup_account`).
 
 ## Example Q&A queries
 
@@ -126,7 +137,7 @@ SELECT date, account_id, amount_usd, merchant_raw, review_reason FROM transactio
 ## Layout
 
 `finance/` package: `config.py` `db.py` `net.py` `vault.py` `plaid_client.py` `fx.py` `accounts.py` `assets.py` `cards.py` `linking.py` `snapshot.py` `schedule.py` `mcp_server.py` `ask.py` `cli.py`;
-`ingest/plaid_sync.py` `ingest/csv_backfill/`; `providers/` (`base.py` contract, `sync.py` storage, `wise.py`); `pipeline/normalize.py` `matcher.py` `categorize.py`; `app/` (`main.py`, `api.py`, `queries.py`, `sync_job.py`, `web_dist/`);
+`ingest/plaid_sync.py` `ingest/csv_backfill/`; `providers/` (`base.py` contract, `sync.py` storage, `wise.py`); `pipeline/normalize.py` `matcher.py` `categorize.py`; `app/` (`main.py`, `api.py`, `connections.py`, `queries.py`, `sync_job.py`, `web_dist/`);
 `planner/month.py` (plan vs actual) `forecast.py` (blend: planned until 3 complete months of actuals,
 then trailing 3-month avg) `goals.py` (waterfall simulation + goal projections; `progress_source` = account id or allocation
 category id; null = "not yet trackable") `review.py` `home.py` `cashflow.py` `networth.py` `recurring.py` `investments.py` `retirement.py`.

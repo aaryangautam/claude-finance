@@ -114,7 +114,8 @@ def edit_transaction(conn: sqlite3.Connection, schema: BudgetSchema, txn_id: int
         categorize.mark_transfer(conn, txn_id)
         changed = 1
     elif category is not None:
-        per_txn = any(pat in (t["merchant_raw"] or "").upper() for pat in (per_txn_patterns or []))
+        role = conn.execute("SELECT role FROM accounts WHERE id=?", (t["account_id"],)).fetchone()
+        per_txn = (role and role[0] == "p2p") or any(pat in (t["merchant_raw"] or "").upper() for pat in (per_txn_patterns or []))
         if scope == "merchant" and t["merchant_norm"] and not per_txn:
             changed = categorize.correct(conn, schema, t["merchant_norm"], category, subcategory)
         else:

@@ -16,7 +16,7 @@ export default function TxnEditor({ txn, meta, autoFocus, onSaved, onDirtyChange
   txn: Txn; meta: Meta; autoFocus?: boolean; onSaved?: () => void; onDirtyChange?: (dirty: boolean) => void;
 }) {
   const edit = useEditTxn();
-  const perTxn = meta.per_transaction_patterns.some((p) => (txn.merchant_raw ?? "").toUpperCase().includes(p));
+  const perTxn = meta.accounts.some((a) => a.id === txn.account_id && a.role === "p2p") || meta.per_transaction_patterns.some((p) => (txn.merchant_raw ?? "").toUpperCase().includes(p));
   const [category, setCategory] = useState<string | null>(txn.category);
   const [sub, setSub] = useState(txn.subcategory ?? "");
   const [note, setNote] = useState(txn.note ?? "");
@@ -83,7 +83,7 @@ export default function TxnEditor({ txn, meta, autoFocus, onSaved, onDirtyChange
 
       <div className="scope">
         {perTxn ? (
-          <span className="sub">Zelle and similar payments are categorized one at a time. <Tip text="The same person can be paid for different things, so no rule is saved for them." /></span>
+          <span className="sub">Zelle, Venmo and similar payments are categorized one at a time. <Tip text="The same person can be paid for different things, so no rule is saved for them." /></span>
         ) : (
           <>
             <label><input type="radio" checked={scope === "merchant"} onChange={() => setScope("merchant")} /> Every time from {txn.merchant_norm}

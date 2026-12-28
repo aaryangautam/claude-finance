@@ -15,6 +15,7 @@ const Reviews = lazy(() => import("./pages/Reviews"));
 const Investments = lazy(() => import("./pages/Investments"));
 const Cards = lazy(() => import("./pages/Cards"));
 const Retirement = lazy(() => import("./pages/Retirement"));
+const Accounts = lazy(() => import("./pages/Accounts"));
 const Ask = lazy(() => import("./pages/Ask"));
 
 const page = (el: JSX.Element) => <Suspense fallback={<p className="muted">Loading…</p>}>{el}</Suspense>;
@@ -35,6 +36,7 @@ export default function App() {
         <Route path="investments" element={page(<Investments />)} />
         <Route path="cards" element={page(<Cards />)} />
         <Route path="retirement" element={page(<Retirement />)} />
+        <Route path="accounts" element={page(<Accounts />)} />
         <Route path="ask" element={page(<Ask />)} />
         <Route path="*" element={<p className="muted">Page not found.</p>} />
       </Route>

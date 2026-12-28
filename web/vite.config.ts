@@ -8,6 +8,6 @@ export default defineConfig({
   build: { outDir: "../finance/app/web_dist", emptyOutDir: true },
   server: {
     port: 5173,
-    proxy: { "/api": "http://127.0.0.1:8765", "/accounts": "http://127.0.0.1:8765", "/link": "http://127.0.0.1:8765" },
+    proxy: { "/api": "http://127.0.0.1:8765" },
   },
 });

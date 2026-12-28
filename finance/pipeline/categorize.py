@@ -26,12 +26,16 @@ def apply_renames(conn: sqlite3.Connection, schema: BudgetSchema) -> int:
     return n
 
 
+P2P_ACCOUNTS = "SELECT id FROM accounts WHERE role='p2p'"
+
+
 def _not_per_txn(cfg: Config | None) -> tuple[str, tuple]:
-    """SQL fragment excluding merchants whose category varies per transaction (e.g. Zelle)."""
+    """SQL fragment excluding rows whose category varies per transaction: Zelle, and everything in a p2p account."""
     pats = cfg.per_transaction_patterns if cfg else []
-    if not pats:
-        return "", ()
-    return " AND NOT (" + " OR ".join("upper(COALESCE(merchant_raw,'')) LIKE ?" for _ in pats) + ")", tuple(f"%{p}%" for p in pats)
+    sql = f" AND account_id NOT IN ({P2P_ACCOUNTS})"
+    if pats:
+        sql += " AND NOT (" + " OR ".join("upper(COALESCE(merchant_raw,'')) LIKE ?" for _ in pats) + ")"
+    return sql, tuple(f"%{p}%" for p in pats)
 
 
 def apply_rules(conn: sqlite3.Connection, schema: BudgetSchema, cfg: Config) -> int:
@@ -78,6 +82,11 @@ def apply_rules(conn: sqlite3.Connection, schema: BudgetSchema, cfg: Config) -> 
             "AND lower(COALESCE(counterparty,'') || ' ' || COALESCE(merchant_raw,'')) LIKE ?",
             (cat, f"%{sender}%"),
         ).rowcount
+    # Any other money received in a payment app is someone paying back split spending, never income: net it against a category.
+    n += conn.execute(
+        "UPDATE transactions SET is_reimbursement=1, needs_review=1, review_reason='payback: pick the category it nets against' "
+        f"WHERE account_id IN ({P2P_ACCOUNTS}) AND amount_usd>0 AND is_transfer=0 AND category IS NULL AND is_reimbursement=0"
+    ).rowcount
     conn.commit()
     return n
 
@@ -192,7 +201,7 @@ def run(conn: sqlite3.Connection, schema: BudgetSchema, cfg: Config, rematch: bo
     stats["normalized"] = normalize.normalize_all(conn)
     stats["renamed"] = apply_renames(conn, schema)
     stats["matcher"] = matcher.run(conn, schema, cfg.matcher_window_days, cfg.matcher_tolerance_usd, cfg.transfer_patterns,
-                                     exclude_patterns=cfg.per_transaction_patterns)
+                                     exclude_patterns=cfg.per_transaction_patterns, p2p_funding=cfg.p2p_funding_patterns)
     stats["rules"] = apply_rules(conn, schema, cfg)
     stats["plaid_seeded"] = seed_from_plaid(conn, schema, cfg)
     stats["mapped"] = apply_merchant_map(conn, cfg)
@@ -309,11 +318,9 @@ def unclear_queue(conn: sqlite3.Connection, cfg: Config, month: str | None = Non
 
 
 def unclear_transactions(conn: sqlite3.Connection, cfg: Config, month: str | None = None) -> list[sqlite3.Row]:
-    """Per-transaction merchants (Zelle) still waiting for a category, one row each, with the id to correct."""
+    """Per-transaction rows (Zelle, Venmo) still waiting for a category, one row each, with the id to correct."""
     pats = cfg.per_transaction_patterns
-    if not pats:
-        return []
-    like = " OR ".join("upper(COALESCE(merchant_raw,'')) LIKE ?" for _ in pats)
+    like = " OR ".join([f"account_id IN ({P2P_ACCOUNTS})"] + ["upper(COALESCE(merchant_raw,'')) LIKE ?" for _ in pats])
     where = "AND date LIKE ?" if month else ""
     params = tuple(f"%{p}%" for p in pats) + ((f"{month}%",) if month else ())
     return conn.execute(

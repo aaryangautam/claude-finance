@@ -108,17 +108,17 @@ class Config:
         return "\n".join(p for p in parts if p)
 
     @property
-    def link_institutions(self) -> list[str]:
-        """Labels offered in the Plaid Link dropdown; each becomes an Item name and its PLAID_TOKEN_<LABEL> key."""
-        return list(self.raw.get("link", {}).get("institutions", [])) or ["Bank"]
-
-    @property
     def schedule(self) -> dict:
         return dict(self.raw.get("schedule", {}))
 
     @property
     def per_transaction_patterns(self) -> list[str]:
         return [s.upper() for s in self.raw["categorizer"].get("per_transaction_patterns", [])]
+
+    @property
+    def p2p_funding_patterns(self) -> list[str]:
+        """Descriptors of bank/card lines that only fund a payment-app (role p2p) payment."""
+        return [s.upper() for s in self.raw["matcher"].get("p2p_funding_patterns", ["VENMO"])]
 
     @property
     def payroll_patterns(self) -> list[str]:

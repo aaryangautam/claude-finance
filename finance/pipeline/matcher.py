@@ -20,15 +20,17 @@ Real-data rules:
     (Plaid reports some brokerages' deposits only there), within INVEST_WINDOW_DAYS after the hub debit.
   - credit-account inflows only need a hub leg when they look like a payment; statement credits are refunds.
   - card payments dated before the hub's first transaction are transfers from a pre-history account, not review items.
-  - p2p accounts (e.g. Venmo): a payment funded by a bank or card shows up twice, as the funding line and as the payment
+  - p2p accounts (any payment app): a payment funded by a bank or card shows up twice, as the funding line and as the payment
     itself, both outflows. The funding line is flagged as the transfer; the payment stays spending because it says who
-    and what for. A cash-out to a bank is never spending, whether or not the receiving account is linked.
+    and what for. The line is found by the app's institution name, so a new app needs no setup. Moving money between
+    the app's balance and a bank is never spending or income, whether or not the other account is linked.
   - rows matching `exclude_patterns` (Zelle, Venmo) are never transfer legs.
 """
 
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -225,56 +227,114 @@ def _match_investment_deposits(conn: sqlite3.Connection, schema: BudgetSchema, p
     return n
 
 
-CASH_OUTS = ("STANDARD TRANSFER", "INSTANT TRANSFER")
+# Moves between an app's balance and a bank. Plaid labels them as account transfers; the wording is the fallback.
+CASH_OUTS = ("STANDARD TRANSFER", "INSTANT TRANSFER", "TRANSFER TO BANK", "WITHDRAWAL TO BANK", "BANK WITHDRAWAL")
+TOP_UPS = ("ADD MONEY", "ADDED MONEY", "TRANSFER FROM BANK", "BANK DEPOSIT")
+USER_SOURCES = ("user", "user_txn")
 
 
-def _match_p2p(conn: sqlite3.Connection, schema: BudgetSchema, funding: list[str], window: int, tol: float) -> int:
+def _squash(s: str | None) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (s or "").upper())
+
+
+def app_name(institution: str | None) -> str:
+    """What a bank statement calls a payment app: its institution name without suffixes, 'Cash App (US)' -> 'CASHAPP'."""
+    return _squash(re.split(r"\(| - ", institution or "")[0])
+
+
+def _hide(conn: sqlite3.Connection, gid: str, ids: list[int]) -> None:
+    conn.executemany("UPDATE transactions SET is_transfer=1, is_reimbursement=0, category=NULL, subcategory=NULL, category_source=NULL, "
+                     "category_confidence=NULL, needs_review=0, review_reason=NULL, transfer_group_id=?, updated_at=datetime('now') WHERE id=?",
+                     [(gid, i) for i in ids])
+
+
+def _move_pick(conn: sqlite3.Connection, line: dict, payment_id: int) -> None:
+    """The user's own category on a funding line belongs to the payment it funded."""
+    if line["category_source"] in USER_SOURCES:
+        conn.execute("UPDATE transactions SET category=?, subcategory=?, category_source='user_txn', category_confidence=1.0 "
+                     "WHERE id=? AND category IS NULL", (line["category"], line["subcategory"], payment_id))
+
+
+def _match_p2p(conn: sqlite3.Connection, schema: BudgetSchema, any_app: list[str], window: int, tol: float) -> int:
+    """Payment apps, whichever they are: a bank or card line belongs to an app when it names the app's institution.
+    `any_app` lists descriptors that can fund any app without naming it (Amex Send)."""
     n = 0
-    hub = schema.accounts_by_role("hub")[0].id
-    payers = [hub] + [a.id for a in schema.accounts_by_role("credit")]
-    for acc in (a.id for a in schema.accounts_by_role("p2p")):
-        first = conn.execute("SELECT MIN(date) FROM transactions WHERE account_id=?", (acc,)).fetchone()[0]
-        if not first:
-            continue
-        # cash-outs first, so they can't be mistaken for payments
-        outs = [r for r in conn.execute(
-            "SELECT id, date, amount_usd, merchant_raw FROM transactions WHERE account_id=? AND is_transfer=0 AND pending=0 AND amount_usd<0 "
-            "AND COALESCE(category_source,'') NOT IN ('user','user_txn') ORDER BY date", (acc,))
-            if (r["merchant_raw"] or "").upper().startswith(CASH_OUTS)]
-        matched = dict(_match_legs(outs, _candidates(conn, hub, +1), window, tol))
-        for o in outs:
-            legs = [o["id"]] + ([matched[o["id"]]] if o["id"] in matched else [])
-            gid = uuid.uuid4().hex[:12] if len(legs) == 2 else "p2p_cashout"
-            conn.executemany("UPDATE transactions SET is_transfer=1, category=NULL, category_source=NULL, category_confidence=NULL, "
-                             "needs_review=0, review_reason=NULL, transfer_group_id=?, updated_at=datetime('now') WHERE id=?",
-                             [(gid, i) for i in legs])
-            n += 1
-        if not funding:
-            continue
-        like = " OR ".join("upper(COALESCE(merchant_raw,'')) LIKE ?" for _ in funding)
-        lines = conn.execute(
-            f"SELECT id, date, amount_usd, category, subcategory, category_source FROM transactions WHERE account_id IN ({','.join('?' * len(payers))}) "
-            f"AND is_transfer=0 AND pending=0 AND amount_usd<0 AND date>=? AND ({like}) ORDER BY date",
-            (*payers, first, *(f"%{p}%" for p in funding))).fetchall()
-        pays = conn.execute("SELECT id, date, amount_usd FROM transactions WHERE account_id=? AND is_transfer=0 AND pending=0 "
-                            "AND amount_usd<0 AND transfer_group_id IS NULL ORDER BY date", (acc,)).fetchall()
-        pairs = dict(_match_legs(lines, pays, window, 0.005))
-        for f in lines:
-            if f["id"] not in pairs:
-                if f["category_source"] not in ("user", "user_txn"):
-                    conn.execute("UPDATE transactions SET needs_review=1, review_reason='payment-app funding with no matching payment' "
-                                 "WHERE id=?", (f["id"],))
-                continue
-            gid = uuid.uuid4().hex[:12]
-            if f["category_source"] in ("user", "user_txn"):  # the user's own pick moves to the payment
-                conn.execute("UPDATE transactions SET category=?, subcategory=?, category_source='user_txn', category_confidence=1.0 "
-                             "WHERE id=? AND category IS NULL", (f["category"], f["subcategory"], pairs[f["id"]]))
-            conn.execute("UPDATE transactions SET is_transfer=1, category=NULL, subcategory=NULL, category_source=NULL, category_confidence=NULL, "
-                         "needs_review=0, review_reason=NULL, transfer_group_id=?, updated_at=datetime('now') WHERE id=?", (gid, f["id"]))
-            conn.execute("UPDATE transactions SET transfer_group_id=? WHERE id=?", (gid, pairs[f["id"]]))
-            n += 1
+    cash = [a.id for role in ("hub", "savings", "fx_hub", "credit") for a in schema.accounts_by_role(role)]
+
+    def rows(accounts: list[str], sign: int, since: str) -> list[dict]:
+        return [dict(r) for r in conn.execute(
+            "SELECT id, date, amount_usd, merchant_raw, plaid_category, category, subcategory, category_source FROM transactions "
+            f"WHERE account_id IN ({','.join('?' * len(accounts))}) AND is_transfer=0 AND pending=0 AND amount_usd*?>0 "
+            "AND transfer_group_id IS NULL AND date>=? ORDER BY date", (*accounts, sign, since))]
+
+    def worded(r: dict, words: tuple[str, ...]) -> bool:
+        return (r["merchant_raw"] or "").upper().startswith(words)
+
+    apps = []
+    for a in schema.accounts_by_role("p2p"):
+        first = conn.execute("SELECT MIN(date) FROM transactions WHERE account_id=?", (a.id,)).fetchone()[0]
+        if first:
+            apps.append((a.id, app_name(a.institution), first))
+
+    unmatched: dict[int, dict] = {}
+    for acc, name, first in apps:
+        def named(sign: int) -> list[dict]:
+            return [r for r in rows(cash, sign, first) if name and name in _squash(r["merchant_raw"])]
+
+        # Balance moves first, so they can't be mistaken for payments or paybacks. Clear wording is enough on its own (the
+        # other side may not be linked); Plaid's label alone is not, it also needs a bank line that names the app.
+        for sign, words, lone in ((-1, CASH_OUTS, "p2p_cashout"), (+1, TOP_UPS, "p2p_topup")):
+            moves = [r for r in rows([acc], sign, first) if r["category_source"] not in USER_SOURCES
+                     and (worded(r, words) or "ACCOUNT_TRANSFER" in (r["plaid_category"] or ""))]
+            banks = named(-sign)
+            by_id = {b["id"]: b for b in banks}
+            matched = dict(_match_legs(moves, banks, window, tol if sign < 0 else 0.005))
+            pays = rows([acc], -1, first) if sign > 0 else []
+            for m in moves:
+                bank = by_id.get(matched.get(m["id"]))
+                if bank and bank["category_source"] in USER_SOURCES:
+                    if sign < 0:
+                        bank = None  # the user says this deposit is something else
+                    else:
+                        for _, pay_id in _match_legs([bank], pays, window, 0.005):
+                            _move_pick(conn, bank, pay_id)
+                if not bank and not worded(m, words):
+                    continue
+                _hide(conn, uuid.uuid4().hex[:12] if bank else lone, [m["id"]] + ([bank["id"]] if bank else []))
+                n += 1
+
+        lines = named(-1)
+        n += _fund(conn, lines, rows([acc], -1, first), window, unmatched)
+
+    if apps and any_app:
+        first = min(f for _, _, f in apps)
+        # a line that names a linked app was already tried against that app; it never pays for another one
+        names = [name for _, name, _ in apps if name]
+        lines = [r for r in rows(cash, -1, first) if any(p in (r["merchant_raw"] or "").upper() for p in any_app)
+                 and not any(name in _squash(r["merchant_raw"]) for name in names)]
+        n += _fund(conn, lines, rows([acc for acc, _, _ in apps], -1, first), window, unmatched)
+
+    for line in unmatched.values():
+        if line["category_source"] not in USER_SOURCES:
+            conn.execute("UPDATE transactions SET needs_review=1, review_reason='payment-app funding with no matching payment' WHERE id=?", (line["id"],))
     conn.commit()
     return n
+
+
+def _fund(conn: sqlite3.Connection, lines: list[dict], payments: list[dict], window: int, unmatched: dict[int, dict]) -> int:
+    """Hide each funding line behind the payment it funded: same amount to the cent, within the window."""
+    pairs = dict(_match_legs(lines, payments, window, 0.005))
+    for line in lines:
+        pay_id = pairs.get(line["id"])
+        if pay_id is None:
+            unmatched[line["id"]] = line
+            continue
+        unmatched.pop(line["id"], None)
+        gid = uuid.uuid4().hex[:12]
+        _move_pick(conn, line, pay_id)
+        _hide(conn, gid, [line["id"]])
+        conn.execute("UPDATE transactions SET transfer_group_id=? WHERE id=?", (gid, pay_id))
+    return len(pairs)
 
 
 def _prehistory_card_payments(conn: sqlite3.Connection, schema: BudgetSchema) -> int:

@@ -237,6 +237,88 @@ def test_history_ignores_payments_the_app_balance_never_paid_for(conn, venmo, cf
     assert points["2026-09-30"]["assets_usd"] == 106.0  # 100 + 5 + the 1.00 payment on 10-01, without the 20
 
 
+# --- any other payment app -----------------------------------------------------
+def _app(conn, schema, aid, institution):
+    schema.accounts.append(dataclasses.replace(schema.account("wise_usd"), id=aid, institution=institution, role="p2p"))
+    conn.execute("INSERT INTO accounts (id, institution, name, type, currency, role) VALUES (?,?,?,'checking','USD','p2p')", (aid, institution, institution))
+    conn.commit()
+    add_tx(conn, aid, "2026-10-01", -1.0, "early")
+
+
+@pytest.mark.parametrize("institution,line", [("PayPal", "PAYPAL *EXAMPLESHOP"), ("Cash App (US)", "CASH APP*SAM"),
+                                              ("Pocket Pay - Personal", "POCKETPAY INST XFER")])
+def test_new_app_needs_no_setup(conn, schema, cfg, institution, line):
+    _app(conn, schema, "newapp", institution)
+    pay = add_tx(conn, "newapp", "2026-11-10", -42.5, "Concert tickets")
+    card = add_tx(conn, "card_travel", "2026-11-11", -42.5, line, category="entertainment", category_source="user", category_confidence=1.0)
+    for rematch in (False, True, False):
+        categorize.run(conn, schema, cfg, rematch=rematch)
+        assert (_row(conn, card)["is_transfer"], _row(conn, pay)["category"]) == (1, "entertainment")
+        assert _spend(conn, pay, card) == 42.5
+
+
+def test_lines_of_an_app_that_is_not_linked_stay_ordinary_spending(conn, venmo, cfg):
+    card = add_tx(conn, "card_travel", "2026-11-11", -42.5, "PAYPAL *EXAMPLESHOP", category="entertainment", category_source="llm", category_confidence=.9)
+    add_tx(conn, "venmo", "2026-11-11", -42.5, "Sam")
+    categorize.run(conn, venmo, cfg)
+    assert (_row(conn, card)["is_transfer"], _row(conn, card)["needs_review"]) == (0, 0)
+
+
+def test_two_apps_same_amount_each_line_goes_to_its_own_app(conn, venmo, cfg):
+    _app(conn, venmo, "paypal", "PayPal")
+    v, p, a = (add_tx(conn, acc, "2026-11-10", -20.0, m) for acc, m in (("venmo", "Sam"), ("paypal", "Shop"), ("paypal", "Other shop")))
+    lp = add_tx(conn, "checking", "2026-11-10", -20.0, "PAYPAL INST XFER")
+    lv = add_tx(conn, "checking", "2026-11-10", -20.0, "VENMO PAYMENT")
+    ls = add_tx(conn, "card_everyday", "2026-11-10", -20.0, "Amex Send: Add Money")
+    categorize.run(conn, venmo, cfg)
+    g = lambda i: _row(conn, i)["transfer_group_id"]  # noqa: E731
+    assert g(lv) == g(v) and {g(lp), g(ls)} == {g(p), g(a)}
+    assert _spend(conn, v, p, a, lp, lv, ls) == 60.0
+
+
+def test_amount_must_match_to_the_cent(conn, schema, cfg):
+    _app(conn, schema, "paypal", "PayPal")
+    add_tx(conn, "paypal", "2026-11-10", -20.0, "Shop")
+    line = add_tx(conn, "checking", "2026-11-10", -20.5, "PAYPAL INST XFER")
+    categorize.run(conn, schema, cfg)
+    assert (_row(conn, line)["is_transfer"], _row(conn, line)["needs_review"]) == (0, 1)
+
+
+def test_bank_deposit_inside_the_app_is_not_a_payback(conn, schema, cfg):
+    """PayPal style: bank line, deposit into the app, payment out of it. Three rows, one purchase."""
+    _app(conn, schema, "paypal", "PayPal")
+    line = add_tx(conn, "checking", "2026-11-11", -30.0, "PAYPAL INST XFER", category="gifts", category_source="user", category_confidence=1.0)
+    dep = add_tx(conn, "paypal", "2026-11-10", 30.0, "Bank Deposit to PP Account")
+    pay = add_tx(conn, "paypal", "2026-11-10", -30.0, "Shop")
+    for rematch in (False, True):
+        categorize.run(conn, schema, cfg, rematch=rematch)
+        assert [_row(conn, i)["is_transfer"] for i in (line, dep, pay)] == [1, 1, 0]
+        assert _row(conn, dep)["is_reimbursement"] == 0 and _row(conn, pay)["category"] == "gifts"
+        assert _spend(conn, line, dep, pay) == 30.0
+
+
+def test_plaid_label_alone_never_hides_a_payment(conn, schema, cfg):
+    _app(conn, schema, "paypal", "PayPal")
+    label = "TRANSFER_OUT/TRANSFER_OUT_ACCOUNT_TRANSFER"
+    friend = add_tx(conn, "paypal", "2026-11-10", -75.0, "Sam", plaid_category=label)
+    out = add_tx(conn, "paypal", "2026-11-12", -200.0, "Payout", plaid_category=label)
+    bank = add_tx(conn, "checking", "2026-11-13", 200.0, "PAYPAL TRANSFER")
+    other = add_tx(conn, "checking", "2026-11-10", 75.0, "SOMEONE ELSE")
+    categorize.run(conn, schema, cfg)
+    assert [_row(conn, i)["is_transfer"] for i in (friend, out, bank, other)] == [0, 1, 1, 0]
+
+
+def test_old_config_pattern_never_pairs_a_line_with_another_app(conn, venmo, cfg):
+    """Configs from before this rule list VENMO as a funding pattern."""
+    cfg.raw["matcher"]["p2p_funding_patterns"] = ["VENMO", "AMEX SEND"]
+    _app(conn, venmo, "paypal", "PayPal")
+    pay = add_tx(conn, "paypal", "2026-11-10", -20.0, "Shop")
+    line = add_tx(conn, "checking", "2026-11-10", -20.0, "VENMO PAYMENT")
+    categorize.run(conn, venmo, cfg)
+    assert _row(conn, pay)["transfer_group_id"] is None
+    assert (_row(conn, line)["is_transfer"], _row(conn, line)["needs_review"]) == (0, 1)
+
+
 # --- Items saved by the old dropdown page --------------------------------------
 def _old_item(conn, item_id, label, key, ins="ins_bank"):
     conn.execute("INSERT INTO plaid_items (item_id,institution,institution_id,token_env_key,products) VALUES (?,?,?,?,'[]')", (item_id, label, ins, key))

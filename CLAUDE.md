@@ -104,9 +104,10 @@ Inflows on any account whose `counterparty` or description matches `config.toml 
 category `reimbursement_category` (or `[reimbursements.categories]`), never income. The Zelle rule runs first.
 Zelle into the hub from senders in `config.toml [reimbursements.zelle]` → `is_reimbursement=1`, netted against the mapped category;
 an empty mapping leaves the category NULL with `needs_review=1` for a per-transaction pick.
-Payment apps such as Venmo (account role `p2p`): a payment funded by a bank or card appears on both sides; the funding line
-(`[matcher] p2p_funding_patterns`) is flagged as the transfer and the payment in the app is the spending. Money received
-is a payback (`is_reimbursement=1`), never income; cash-outs are transfers. Each payment is categorized on its own.
+Payment apps (account role `p2p`, any provider): a payment funded by a bank or card appears on both sides; the funding line
+is flagged as the transfer and the payment in the app is the spending. The line is found by the app's institution name;
+`[matcher] p2p_funding_patterns` is only for lines that don't name the app (Amex Send). Money received
+is a payback (`is_reimbursement=1`), never income; cash-outs and top-ups are transfers. Each payment is categorized on its own.
 Merchants matching `[categorizer] per_transaction_patterns` (Zelle) are never merchant-mapped or sent to the LLM; they wait in
 `categorize unclear` by transaction id. `category_source='user_txn'` marks a one-transaction correction; merchant-level corrections skip it.
 

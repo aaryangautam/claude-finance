@@ -1,6 +1,6 @@
 :root {
   --bg: #f7f7f5; --panel: #ffffff; --panel-2: #f1f1ee; --line: #e4e4df; --text: #1b1b19; --muted: #6b6b66;
-  --accent: #2f5fd0; --accent-soft: #e6edfb; --good: #1d7a46; --good-soft: #e3f3e9; --warn: #a3620a; --warn-soft: #fbf0dc;
+  --accent: #2f5fd0; --on-accent: #ffffff; --accent-soft: #e6edfb; --good: #1d7a46; --good-soft: #e3f3e9; --warn: #a3620a; --warn-soft: #fbf0dc;
   --bad: #b42318; --bad-soft: #fbe7e5; --shadow: 0 1px 2px rgba(0,0,0,.05);
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   color-scheme: light;
@@ -8,13 +8,13 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #121211; --panel: #1b1b1a; --panel-2: #232321; --line: #2f2f2c; --text: #ececea; --muted: #9a9a94;
-    --accent: #7c9cf0; --accent-soft: #1f2a44; --good: #5cc98a; --good-soft: #17301f; --warn: #e0a64a; --warn-soft: #33270f;
+    --accent: #7c9cf0; --on-accent: #10182b; --accent-soft: #1f2a44; --good: #5cc98a; --good-soft: #17301f; --warn: #e0a64a; --warn-soft: #33270f;
     --bad: #f07a6e; --bad-soft: #3a1c19; --shadow: none; color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --bg: #121211; --panel: #1b1b1a; --panel-2: #232321; --line: #2f2f2c; --text: #ececea; --muted: #9a9a94;
-  --accent: #7c9cf0; --accent-soft: #1f2a44; --good: #5cc98a; --good-soft: #17301f; --warn: #e0a64a; --warn-soft: #33270f;
+  --accent: #7c9cf0; --on-accent: #10182b; --accent-soft: #1f2a44; --good: #5cc98a; --good-soft: #17301f; --warn: #e0a64a; --warn-soft: #33270f;
   --bad: #f07a6e; --bad-soft: #3a1c19; --shadow: none; color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -25,7 +25,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 12px; }
 button:hover:not(:disabled) { border-color: var(--muted); }
 button:disabled { opacity: .5; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.ghost { background: transparent; border-color: transparent; }
 input, select, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 0; }
 input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -43,8 +43,9 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 .navlabel { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 14px 10px 4px; }
 .sidebar .spacer { flex: 1; }
 .main { min-width: 0; display: flex; flex-direction: column; }
-.topbar { display: flex; align-items: center; gap: 12px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
-.topbar .status { color: var(--muted); font-size: 13px; }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+.topbar .status { color: var(--muted); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar button, .topbar a.status { flex-shrink: 0; white-space: nowrap; }
 .topbar .status.stale { color: var(--bad); font-weight: 600; }
 .topbar .grow { flex: 1; }
 .menu-btn { display: none; }
@@ -151,13 +152,17 @@ tfoot td { border-top: 1px solid var(--line); font-weight: 600; }
 }
 @media (max-width: 720px) {
   .shell { grid-template-columns: 1fr; }
-  .sidebar { position: fixed; inset: 0 30% 0 0; z-index: 20; transform: translateX(-100%); transition: transform .15s; height: 100%; box-shadow: 0 0 30px rgba(0,0,0,.3); }
-  .sidebar.open { transform: none; }
+  .sidebar { position: fixed; inset: 0 30% 0 0; z-index: 20; transform: translateX(-100%); transition: transform .15s; height: 100%; }
+  .sidebar.open { transform: none; box-shadow: 0 0 30px rgba(0,0,0,.3); }
   .menu-btn { display: inline-block; }
   .content { padding: 16px; }
-  .topbar { padding: 10px 16px; }
+  .topbar { padding: 10px 12px; gap: 6px; }
+  .topbar button { padding: 6px 9px; }
   .hero .big { font-size: 32px; }
   .hide-sm { display: none; }
+  /* wide tables scroll inside their card, and tooltips dock to the bottom, so the page never scrolls sideways */
+  .card { overflow-x: auto; min-width: 0; }
+  .tip-body { position: fixed; left: 16px; right: 16px; bottom: 16px; width: auto; max-width: none; transform: none; }
 }
 
 /* Ask Claude */
@@ -169,3 +174,20 @@ tfoot td { border-top: 1px solid var(--line); font-weight: 600; }
 .ask-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .ask-input { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: flex-end; background: var(--bg); padding: 10px 0; }
 .ask-input textarea { flex: 1; resize: vertical; min-height: 44px; }
+
+/* accounts */
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.page-head h1 { margin: 0; }
+.okmsg { background: var(--good-soft); color: var(--good); border-radius: 8px; padding: 10px 12px; }
+.banks { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.bank-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bank-head .grow { flex: 1; }
+.bank-name { font-size: 16px; }
+.bank .note { margin-top: 10px; }
+.acct-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.acct-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.acct-list li.setup { display: block; }
+.setup form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 8px 0 6px; }
+.setup label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.setup label select, .setup label input { font-size: 14px; color: var(--text); }
+.setup .error { margin-top: 8px; }

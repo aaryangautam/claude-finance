@@ -86,7 +86,7 @@ export default function Investments() {
           {d.largest && <div className="sub">largest position {d.largest.ticker} at {pct(d.largest.share)}</div>}</div>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", marginBottom: 16 }}>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(360px, 100%), 1fr))", marginBottom: 16 }}>
         <div className="card">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <h2 style={{ margin: 0 }}>Allocation</h2>

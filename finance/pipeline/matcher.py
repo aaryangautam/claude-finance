@@ -20,6 +20,9 @@ Real-data rules:
     (Plaid reports some brokerages' deposits only there), within INVEST_WINDOW_DAYS after the hub debit.
   - credit-account inflows only need a hub leg when they look like a payment; statement credits are refunds.
   - card payments dated before the hub's first transaction are transfers from a pre-history account, not review items.
+  - p2p accounts (e.g. Venmo): a payment funded by a bank or card shows up twice, as the funding line and as the payment
+    itself, both outflows. The funding line is flagged as the transfer; the payment stays spending because it says who
+    and what for. A cash-out to a bank is never spending, whether or not the receiving account is linked.
   - rows matching `exclude_patterns` (Zelle, Venmo) are never transfer legs.
 """
 
@@ -131,7 +134,7 @@ def _match_legs(outs: list, ins: list, window: int, tol: float, pct: float = 0.0
 
 
 def run(conn: sqlite3.Connection, schema: BudgetSchema, window_days: int, tolerance_usd: float, transfer_patterns: dict[str, list[str]],
-        exclude_patterns: list[str] | None = None) -> dict:
+        exclude_patterns: list[str] | None = None, p2p_funding: list[str] | None = None) -> dict:
     """Match transfer legs. Returns counts. Unmatched expected legs get needs_review=1."""
     pairs = build_pairs(schema)
     known = set(schema.account_ids)
@@ -179,6 +182,7 @@ def run(conn: sqlite3.Connection, schema: BudgetSchema, window_days: int, tolera
     conn.commit()
 
     stats["groups"] += _match_investment_deposits(conn, schema, pairs, tolerance_usd, exclude)
+    stats["p2p"] = _match_p2p(conn, schema, p2p_funding or [], window_days, tolerance_usd)
     stats["prehistory_payments"] = _prehistory_card_payments(conn, schema)
 
     # A leg flagged while it waited for its counterpart (a card payment that posted before the bank debit) is
@@ -216,6 +220,58 @@ def _match_investment_deposits(conn: sqlite3.Connection, schema: BudgetSchema, p
                 "category_confidence=1.0, updated_at=datetime('now') WHERE id=?",
                 (f"inv:{p.b}:{inv_id}", p.category, out_id),
             )
+            n += 1
+    conn.commit()
+    return n
+
+
+CASH_OUTS = ("STANDARD TRANSFER", "INSTANT TRANSFER")
+
+
+def _match_p2p(conn: sqlite3.Connection, schema: BudgetSchema, funding: list[str], window: int, tol: float) -> int:
+    n = 0
+    hub = schema.accounts_by_role("hub")[0].id
+    payers = [hub] + [a.id for a in schema.accounts_by_role("credit")]
+    for acc in (a.id for a in schema.accounts_by_role("p2p")):
+        first = conn.execute("SELECT MIN(date) FROM transactions WHERE account_id=?", (acc,)).fetchone()[0]
+        if not first:
+            continue
+        # cash-outs first, so they can't be mistaken for payments
+        outs = [r for r in conn.execute(
+            "SELECT id, date, amount_usd, merchant_raw FROM transactions WHERE account_id=? AND is_transfer=0 AND pending=0 AND amount_usd<0 "
+            "AND COALESCE(category_source,'') NOT IN ('user','user_txn') ORDER BY date", (acc,))
+            if (r["merchant_raw"] or "").upper().startswith(CASH_OUTS)]
+        matched = dict(_match_legs(outs, _candidates(conn, hub, +1), window, tol))
+        for o in outs:
+            legs = [o["id"]] + ([matched[o["id"]]] if o["id"] in matched else [])
+            gid = uuid.uuid4().hex[:12] if len(legs) == 2 else "p2p_cashout"
+            conn.executemany("UPDATE transactions SET is_transfer=1, category=NULL, category_source=NULL, category_confidence=NULL, "
+                             "needs_review=0, review_reason=NULL, transfer_group_id=?, updated_at=datetime('now') WHERE id=?",
+                             [(gid, i) for i in legs])
+            n += 1
+        if not funding:
+            continue
+        like = " OR ".join("upper(COALESCE(merchant_raw,'')) LIKE ?" for _ in funding)
+        lines = conn.execute(
+            f"SELECT id, date, amount_usd, category, subcategory, category_source FROM transactions WHERE account_id IN ({','.join('?' * len(payers))}) "
+            f"AND is_transfer=0 AND pending=0 AND amount_usd<0 AND date>=? AND ({like}) ORDER BY date",
+            (*payers, first, *(f"%{p}%" for p in funding))).fetchall()
+        pays = conn.execute("SELECT id, date, amount_usd FROM transactions WHERE account_id=? AND is_transfer=0 AND pending=0 "
+                            "AND amount_usd<0 AND transfer_group_id IS NULL ORDER BY date", (acc,)).fetchall()
+        pairs = dict(_match_legs(lines, pays, window, 0.005))
+        for f in lines:
+            if f["id"] not in pairs:
+                if f["category_source"] not in ("user", "user_txn"):
+                    conn.execute("UPDATE transactions SET needs_review=1, review_reason='payment-app funding with no matching payment' "
+                                 "WHERE id=?", (f["id"],))
+                continue
+            gid = uuid.uuid4().hex[:12]
+            if f["category_source"] in ("user", "user_txn"):  # the user's own pick moves to the payment
+                conn.execute("UPDATE transactions SET category=?, subcategory=?, category_source='user_txn', category_confidence=1.0 "
+                             "WHERE id=? AND category IS NULL", (f["category"], f["subcategory"], pairs[f["id"]]))
+            conn.execute("UPDATE transactions SET is_transfer=1, category=NULL, subcategory=NULL, category_source=NULL, category_confidence=NULL, "
+                         "needs_review=0, review_reason=NULL, transfer_group_id=?, updated_at=datetime('now') WHERE id=?", (gid, f["id"]))
+            conn.execute("UPDATE transactions SET transfer_group_id=? WHERE id=?", (gid, pairs[f["id"]]))
             n += 1
     conn.commit()
     return n

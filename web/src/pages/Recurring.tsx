@@ -114,7 +114,7 @@ export default function Recurring() {
         <div className="legend-note">Paychecks, bills, card autopays and transfers that repeat at a steady rhythm, projected forward. Amounts marked ~ vary; the projection uses the median of the last three. Day-to-day card spending shows up when the card is paid.</div>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", marginBottom: 16 }}>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(360px, 100%), 1fr))", marginBottom: 16 }}>
         <div className="card">
           <h2>Next 5 weeks</h2>
           <Calendar items={up.data?.items ?? []} />

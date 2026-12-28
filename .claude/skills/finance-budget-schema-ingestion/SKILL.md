@@ -37,6 +37,9 @@ For accounts, every account the pipeline sees needs an id and a `role`. Roles dr
 - `hub` — exactly one: the checking account pay lands in and transfers leave from
 - `savings`, `credit`, `liability` (loans: the hub payment stays the debt expense), `ira`, `brokerage`
 - `fx_hub` — multi-currency balances (Wise or similar), one account per currency. The bundled Wise provider fills ids `wise_<currency>` (e.g. `wise_usd`, `wise_eur`) automatically when the schema uses them; other ids are mapped once with `finance accounts map`
+- `p2p` — payment apps (Venmo, PayPal). Each payment is spending; the bank or card line that funded it is hidden; money received is a payback, never income
+
+The web app's Accounts page can also add a line to `accounts:` when the user sets up a newly linked account. Keep those lines and their ids.
 
 Transfers between two non-hub accounts aren't matched automatically; tell the user they'll mark those one at a time with `finance categorize transfer --txn <id>`.
 

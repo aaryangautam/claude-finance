@@ -13,6 +13,7 @@ from plaid.model.investments_transactions_get_request import InvestmentsTransact
 from plaid.model.investments_transactions_get_request_options import InvestmentsTransactionsGetRequestOptions
 from plaid.model.item_get_request import ItemGetRequest
 from plaid.model.item_public_token_exchange_request import ItemPublicTokenExchangeRequest
+from plaid.model.item_remove_request import ItemRemoveRequest
 from plaid.model.liabilities_get_request import LiabilitiesGetRequest
 from plaid.model.link_token_create_request import LinkTokenCreateRequest
 from plaid.model.link_token_create_request_user import LinkTokenCreateRequestUser
@@ -116,6 +117,13 @@ class PlaidClient:
     def item(self, access_token: str) -> dict:
         try:
             return self.api.item_get(ItemGetRequest(access_token=access_token)).to_dict()
+        except plaid.ApiException as e:
+            raise _wrap(e)
+
+    def remove_item(self, access_token: str) -> None:
+        """Drop a connection we failed to save."""
+        try:
+            self.api.item_remove(ItemRemoveRequest(access_token=access_token))
         except plaid.ApiException as e:
             raise _wrap(e)
 

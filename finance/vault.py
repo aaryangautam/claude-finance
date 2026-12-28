@@ -9,7 +9,7 @@ import frontmatter
 
 GROUPS = {"income", "expenses", "saving", "investing"}
 TYPES = {"fixed", "variable", "allocation"}
-ROLES = {"hub", "savings", "liability", "credit", "ira", "brokerage", "fx_hub"}
+ROLES = {"hub", "savings", "liability", "credit", "ira", "brokerage", "fx_hub", "p2p"}
 MAX_CATEGORIES = 25
 
 

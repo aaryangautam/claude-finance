@@ -10,7 +10,7 @@ import json
 import sqlite3
 from datetime import date, timedelta
 
-from ..config import Config
+from ..config import Config, ConfigError
 from ..db import now_iso, sync_run, upsert_account
 from ..plaid_client import PlaidClient, PlaidError
 
@@ -42,6 +42,10 @@ def account_type(acct: dict) -> str:
     return t or "other"
 
 
+def account_name(a: dict) -> str | None:
+    return a.get("official_name") or a.get("name")
+
+
 def _account_row_id(conn: sqlite3.Connection, plaid_account_id: str) -> str | None:
     r = conn.execute("SELECT id FROM accounts WHERE plaid_account_id=?", (plaid_account_id,)).fetchone()
     return r["id"] if r else None
@@ -59,7 +63,7 @@ def register_accounts(conn: sqlite3.Connection, item_id: str, institution: str, 
             institution=institution,
             plaid_item_id=item_id,
             plaid_account_id=a["account_id"],
-            name=a.get("official_name") or a.get("name"),
+            name=account_name(a),
             type=account_type(a),
             currency=(a.get("balances") or {}).get("iso_currency_code") or "USD",
         )
@@ -91,13 +95,84 @@ def _tx_row(conn: sqlite3.Connection, t: dict) -> dict | None:
     )
 
 
+def item_token(cfg: Config, item: sqlite3.Row) -> str:
+    """A lost token is that one institution's problem: PlaidError, so the other sources still sync."""
+    try:
+        return cfg.secret(item["token_env_key"])
+    except ConfigError as e:
+        raise PlaidError("ITEM_LOGIN_REQUIRED", f"{e}; link {item['institution']} again on the Accounts page") from e
+
+
+def _adopt(conn: sqlite3.Connection, item_id: str, added: list[dict]) -> dict:
+    """First sync of a replaced item. Plaid gives every transaction a new id, so give the rows we already have their
+    new ids (keeping categories, notes and transfer matches) instead of inserting everything a second time.
+    Exact date first, then the same description within 3 days. Each old row is used once."""
+    new = {t["transaction_id"] for t in added}
+    left: dict[str, list[dict]] = {}
+    for r in conn.execute("SELECT t.id, t.account_id, t.date, t.amount_native, t.merchant_raw, t.pending, t.external_id FROM transactions t "
+                          "JOIN accounts a ON a.id=t.account_id WHERE a.plaid_item_id=? AND t.source='plaid'", (item_id,)):
+        if r["external_id"] not in new:
+            left.setdefault(r["account_id"], []).append(dict(r))
+    known = {r[0] for r in conn.execute("SELECT external_id FROM transactions WHERE source='plaid'")}
+    todo = [row for t in added if t["transaction_id"] not in known and (row := _tx_row(conn, t))]
+    oldest = min((r["date"] for r in todo), default=None)
+    adopted = 0
+
+    def gap(o, r):
+        return abs((date.fromisoformat(o["date"]) - date.fromisoformat(r["date"])).days)
+
+    tests = (
+        lambda o, r: o["date"] == r["date"] and o["merchant_raw"] == r["merchant_raw"],
+        lambda o, r: o["date"] == r["date"],
+        lambda o, r: gap(o, r) <= 3 and o["merchant_raw"] == r["merchant_raw"],
+    )
+    for test in tests:
+        rest = []
+        for r in todo:
+            pool = left.get(r["account_id"], [])
+            hits = [o for o in pool if abs(o["amount_native"] - r["amount_native"]) < 0.005 and test(o, r)]
+            if not hits:
+                rest.append(r)
+                continue
+            best = min(hits, key=lambda o: gap(o, r))
+            pool.remove(best)
+            conn.execute("UPDATE transactions SET external_id=? WHERE id=?", (r["external_id"], best["id"]))
+            adopted += 1
+        todo = rest
+    unmatched = 0
+    for pool in left.values():
+        for o in pool:
+            if o["pending"]:
+                conn.execute("DELETE FROM transactions WHERE id=?", (o["id"],))  # its posted version came with a new id
+            elif oldest and o["date"] >= oldest:
+                unmatched += 1
+    return dict(adopted=adopted, new=len(todo), old_rows_not_found=unmatched)
+
+
 def sync_item(conn: sqlite3.Connection, client: PlaidClient, cfg: Config, item: sqlite3.Row) -> dict:
     """Full /transactions/sync loop for one item. Persists the cursor only after each page is committed."""
-    token = cfg.secret(item["token_env_key"])
     stats_out = {}
+    replaced = item["cursor"] is None and conn.execute(
+        "SELECT 1 FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE a.plaid_item_id=? AND t.source='plaid' LIMIT 1",
+        (item["item_id"],)).fetchone()
+    relink = None
     with sync_run(conn, f"plaid:{item['institution']}") as stats:
         cursor = item["cursor"]
         try:
+            token = item_token(cfg, item)
+            if replaced:
+                pages, cur = [], None
+                while True:
+                    pages.append(client.transactions_sync(token, cur))
+                    cur = pages[-1]["next_cursor"]
+                    if not pages[-1]["has_more"]:
+                        break
+                if any(p.get("transactions_update_status") == "NOT_READY" for p in pages) or not any(p["added"] for p in pages):
+                    raise PlaidError("PRODUCT_NOT_READY", f"{item['institution']} history isn't ready yet; sync again in a few minutes")
+                for p in pages:
+                    register_accounts(conn, item["item_id"], item["institution"], p.get("accounts", []))
+                relink = _adopt(conn, item["item_id"], [t for p in pages for t in p["added"]])
+                conn.commit()
             while True:
                 page = client.transactions_sync(token, cursor)
                 register_accounts(conn, item["item_id"], item["institution"], page.get("accounts", []))
@@ -141,6 +216,8 @@ def sync_item(conn: sqlite3.Connection, client: PlaidClient, cfg: Config, item: 
             conn.commit()
             raise
         stats_out = dict(stats)
+        if relink:
+            stats_out["relink"] = relink
     return stats_out
 
 

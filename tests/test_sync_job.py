@@ -33,7 +33,27 @@ def test_hung_step_is_killed_and_reported(tmp_path):
     assert s["ok"] is False and "timed out" in s["error"] and s["running"] is False
 
 
-def test_failing_step_stops_the_run(tmp_path):
-    assert sync_job.start(tmp_path, steps=[("sync", ["raise SystemExit(3)"]), ("never", ["print('no')"])], cli=PY)
+def test_failing_step_is_reported_and_later_steps_still_run(tmp_path):
+    """One bank being down fails the sync step; the other banks' transactions still have to be matched."""
+    assert sync_job.start(tmp_path, steps=[("sync", ["raise SystemExit(3)"]), ("categorize", ["print('matched')"])], cli=PY)
     s = _wait()
-    assert s["ok"] is False and "exit 3" in s["error"]
+    assert s["ok"] is False and "exit 3" in s["error"] and s["log_tail"][-1] == "matched"
+
+
+def test_a_failed_bank_does_not_skip_the_providers(cfg, conn, monkeypatch):
+    import argparse
+
+    import pytest
+
+    from finance import cli
+    from finance.ingest import plaid_sync
+
+    conn.execute("INSERT INTO plaid_items (item_id,institution,token_env_key,products) VALUES ('i1','MyBank','PLAID_TOKEN_MYBANK','[]')")
+    conn.commit()
+    cfg.raw["providers"] = {"neo": {"module": "tests.fake_provider:FakeProvider"}}
+    monkeypatch.setattr(cli, "_cfg", lambda *a, **k: cfg)
+    monkeypatch.setattr(cli, "_wait_online", lambda c: None)
+    monkeypatch.setattr(plaid_sync, "sync_all", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("MyBank down")))
+    with pytest.raises(RuntimeError, match="MyBank down"):
+        cli.cmd_sync(argparse.Namespace(source="all", item=None, days=90))
+    assert conn.execute("SELECT COUNT(*) FROM transactions WHERE source='neo'").fetchone()[0] == 3

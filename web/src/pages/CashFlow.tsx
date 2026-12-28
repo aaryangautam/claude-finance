@@ -220,7 +220,7 @@ export default function CashFlow() {
         </>
       )}
 
-      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))" }}>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(380px, 100%), 1fr))" }}>
         <div className="card">
           <h2>Category trends, last 12 months</h2>
           <div className="chips">

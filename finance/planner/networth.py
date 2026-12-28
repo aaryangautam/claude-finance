@@ -79,7 +79,9 @@ def history(conn: sqlite3.Connection, roles: dict[str, str]) -> dict:
                 p["approximate"] = True
             else:
                 moved = conn.execute(
-                    "SELECT COALESCE(SUM(amount_native),0) FROM transactions WHERE account_id=? AND pending=0 AND date>? AND date<=?",
+                    "SELECT COALESCE(SUM(amount_native),0) FROM transactions WHERE account_id=? AND pending=0 AND date>? AND date<=?"
+                    # a Venmo payment funded by a bank or card never touched the Venmo balance
+                    + (" AND NOT (is_transfer=0 AND transfer_group_id IS NOT NULL)" if roles.get(acc) == "p2p" else ""),
                     (acc, me, s["date"])).fetchone()[0]
                 rate = _rate(conn, s["currency"], me)
                 if rate is None:

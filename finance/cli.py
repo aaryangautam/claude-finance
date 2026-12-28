@@ -72,6 +72,7 @@ def cmd_sync(args):
     _wait_online(cfg)
     conn = open_db(cfg.db_path)
     names = list(providers.configured(cfg))
+    failed = []
     if args.source not in ("plaid", "all", *names):
         raise SystemExit(f"unknown source {args.source!r}: plaid, all, or a [providers.<name>] from config.toml ({names or 'none configured'})")
     if args.source in ("plaid", "all"):
@@ -80,14 +81,18 @@ def cmd_sync(args):
         if args.source == "all" and not conn.execute("SELECT COUNT(*) FROM plaid_items").fetchone()[0]:
             print("plaid: skipped (no Items linked yet; run `finance app`)")
         else:
-            res = plaid_sync.sync_all(conn, cfg, only=args.item)
-            print("plaid:", json.dumps(res, indent=2))
+            try:
+                res = plaid_sync.sync_all(conn, cfg, only=args.item)
+                print("plaid:", json.dumps(res, indent=2))
+            except RuntimeError as e:  # some banks failed (each is recorded); the providers still get their turn
+                if args.source != "all":
+                    raise
+                failed.append(str(e))
     schema_ids = None
     try:
         schema_ids = set(load_budget_schema(cfg.budget_schema_path).account_ids)
     except Exception:
         pass  # no schema yet: provider accounts get provisional ids
-    failed = []
     for name in names if args.source == "all" else [n for n in names if n == args.source]:
         try:
             p = providers.get(cfg, name)
@@ -166,14 +171,16 @@ def cmd_accounts(args):
 
 
 def cmd_link_sandbox(args):
-    from .linking import register_item
+    from .linking import save_link
     from .plaid_client import PlaidClient
 
     cfg = _cfg()
     client = PlaidClient(cfg)
-    res = register_item(cfg, client, client.sandbox_public_token(args.institution_id), args.label)
-    print(f"linked sandbox Item {res['item_id']} as {args.label!r}; accounts: {res['accounts']}")
-    print("next: map each plaid:<id> to a schema id (`finance accounts map` or the Accounts page), then `finance sync plaid`")
+    conn = open_db(cfg.db_path)
+    res = save_link(conn, cfg, client, client.sandbox_public_token(args.institution_id))
+    accounts = [r["id"] for r in conn.execute("SELECT id FROM accounts WHERE plaid_item_id=? ORDER BY id", (res["item_id"],))]
+    print(f"linked sandbox Item {res['item_id']} as {res['institution']!r}; accounts: {accounts}")
+    print("next: set up each plaid:<id> on the Accounts page (or `finance accounts map`), then `finance sync plaid`")
 
 
 def cmd_backfill(args):
@@ -342,7 +349,6 @@ def main(argv=None):
 
     s = sub.add_parser("link-sandbox", help="PLAID_ENV=sandbox only: link a test Item without opening Link")
     s.add_argument("--institution-id", default="ins_109508", help="sandbox institution (default: First Platypus Bank)")
-    s.add_argument("--label", default="Sandbox Bank")
     s.set_defaults(fn=cmd_link_sandbox)
 
     from .ingest.csv_backfill import PARSERS

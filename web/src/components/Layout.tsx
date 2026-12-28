@@ -37,7 +37,9 @@ export default function Layout() {
         <NavLink className="nav" to="/retirement">Retirement</NavLink>
         <NavLink className="nav" to="/cards">Cards</NavLink>
         <div className="spacer" />
-        <a className="nav" href="/accounts">Accounts &amp; Link</a>
+        <NavLink className="nav" to="/accounts">
+          Accounts {!!meta.data?.accounts_attention && <span className="badge" title="Needs your attention">{meta.data.accounts_attention}</span>}
+        </NavLink>
       </aside>
       <div className="main">
         <header className="topbar">
@@ -45,7 +47,9 @@ export default function Layout() {
           <span className={`status ${s?.stale ? "stale" : ""}`}>
             {s ? (s.stale ? "Data is out of date. " : "") + `Newest transaction ${s.newest_txn ? shortDate(s.newest_txn) : "—"} · synced ${ago(s.oldest_source_sync)}` : "Loading…"}
           </span>
-          {failed && <span className="status stale" title={sync.job?.error ?? ""}>Sync failed</span>}
+          {meta.data?.accounts_attention
+            ? <NavLink to="/accounts" className="status stale">{meta.data.accounts_attention === 1 ? "1 bank needs" : `${meta.data.accounts_attention} banks need`} attention ›</NavLink>
+            : failed && <span className="status stale" title={sync.job?.error ?? ""}>Sync failed</span>}
           <span className="grow" />
           <button className={s?.stale ? "primary" : ""} disabled={sync.running} onClick={sync.start}>
             {sync.running ? `Syncing${sync.job?.step ? ` (${sync.job.step})` : ""}…` : "Sync now"}

@@ -72,10 +72,11 @@ def _run(cwd: Path, steps: list[tuple[str, list[str]]], timeout_s: float, cli: l
             ok, error = False, f"{name} timed out after {int(timeout_s)}s (network hang?); stopped it"
             break
         out = (p.stdout + p.stderr).strip().splitlines()
-        tail = [l for l in out if "access-" not in l and "secret" not in l.lower()][-12:]
+        lines = [l for l in out if "access-" not in l and "secret" not in l.lower()][-12:]
+        tail = lines if ok else (tail + lines)[-24:]
         if p.returncode != 0:
-            ok, error = False, f"{name} failed (exit {p.returncode})"
-            break
+            # keep going, like the daily job: one bank being down must not leave the others' transactions unmatched
+            ok, error = False, "; ".join(filter(None, [error, f"{name} failed (exit {p.returncode})"]))
     with _lock:
         _state.running, _state.finished, _state.ok, _state.error, _state.log_tail = False, _now(), ok, error, tail
         _state.step = None

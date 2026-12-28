@@ -148,7 +148,7 @@ export default function Retirement() {
         </div>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", marginBottom: 16 }}>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(320px, 100%), 1fr))", marginBottom: 16 }}>
         <div className="card">
           <h2>Your contributions <Tip text="From the note's accounts (monthly or a Budget Schema category) plus the what-if extra. Where future withdrawals come from depends on this tax split." /></h2>
           <div className="kpi">{money(r.contributions!.total_monthly, true)}/mo</div>

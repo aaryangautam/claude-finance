@@ -314,7 +314,7 @@ Your data, config and notes are gitignored, so `git pull` never touches them.
 | Linking failed with "database is locked", or a bank stopped syncing right after you linked another one | A bug in versions before the Accounts page rebuild: a label picked twice overwrote the first bank's token. Update, restart `finance app`, then **Connect a bank** and sign in to the bank that stopped. Its accounts and history are kept |
 | Accounts listed as `plaid:<id>` / UNMAPPED | Set them up on the Accounts page (or `finance accounts map` to a Budget Schema account id), so roles and transfers work |
 | Card payments or transfers counted as spending | Add their descriptors under `[matcher.transfer_patterns]` in `config.toml`, then `finance categorize run --rematch` |
-| Venmo payments counted twice | Link the app and give it the `p2p` role; add the wording of the bank or card line to `[matcher] p2p_funding_patterns` |
+| Payment app (Venmo, PayPal) payments counted twice | Link the app and give it the `p2p` role. If the bank or card line doesn't contain the app's `institution` name from the Budget Schema, add its wording to `[matcher] p2p_funding_patterns` |
 | Pay not recognized as income | `[income] payroll_patterns` in `config.toml` |
 | A bank doesn't appear in Link | Some large banks need OAuth registration on your Plaid account first; check the institution's status in the Plaid dashboard |
 | Ask page: "Claude Code CLI not found" or "not signed in" | Install Claude Code, run `claude`, then `/login` |
@@ -442,9 +442,10 @@ The transfer matcher works from the account `role`s in the Budget Schema and ass
 - **`fx_hub`** accounts (multi-currency balances such as Wise, one account per currency) also net with each other
   (currency conversions), with an allowance of 1.5% for conversion fees.
 - **`p2p`** accounts (payment apps such as Venmo): a payment funded by your bank or card appears twice, once in the app and
-  once as a funding line on the hub or card. The funding line (`[matcher] p2p_funding_patterns`) is hidden and the
-  payment in the app counts, because it says who and what for. Money you receive is a payback to net against a category,
-  never income, and cash-outs to a bank are transfers. Each payment is categorized on its own.
+  once as a funding line on a bank account or card. The line is found by the app's `institution` name, with the same amount
+  to the cent within `window_days`, and hidden; the payment in the app counts, because it says who and what for. A line
+  with no matching payment goes to review. `[matcher] p2p_funding_patterns` covers lines that don't name the app. Money you receive is a payback to net against a category,
+  never income, and money moved between the app's balance and a bank is a transfer. Each payment is categorized on its own.
 - **Not handled automatically:** transfers between two non-hub accounts (a card paid from savings, brokerage → IRA),
   two checking accounts, or a partner's joint account. Mark those with `finance categorize transfer --txn <id>`, or
   give the second checking account the `savings` role if money only moves hub ↔ it.

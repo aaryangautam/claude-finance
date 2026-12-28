@@ -27,10 +27,9 @@ per_transaction_patterns = ["ZELLE", "VENMO"]
 window_days = 5
 # Tolerance in USD after FX, for Wise legs where rates round.
 amount_tolerance_usd = 1.00
-# Hub or card lines that only fund a payment made from a payment app (an account with role p2p in the Budget Schema).
-# Each is matched to the payment in the app, which is the one that counts. Unused until you have a p2p account.
-# Add your app's or card's wording, e.g. "PAYPAL", "CASH APP".
-p2p_funding_patterns = ["VENMO", "AMEX SEND"]
+# Bank or card lines that fund a payment app (role p2p in the Budget Schema) without naming it. Lines that name a linked
+# app, such as "VENMO PAYMENT" or "PAYPAL *SHOP", are found by the app's institution name and don't belong here.
+p2p_funding_patterns = ["AMEX SEND"]
 
 [matcher.transfer_patterns]
 # Substrings in a HUB-account descriptor that mark it as a transfer leg. An outflow matching one of these that

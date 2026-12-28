@@ -117,8 +117,8 @@ class Config:
 
     @property
     def p2p_funding_patterns(self) -> list[str]:
-        """Descriptors of bank/card lines that only fund a payment-app (role p2p) payment."""
-        return [s.upper() for s in self.raw["matcher"].get("p2p_funding_patterns", ["VENMO"])]
+        """Bank/card lines that can fund any payment app (role p2p) without naming it."""
+        return [s.upper() for s in self.raw["matcher"].get("p2p_funding_patterns", [])]
 
     @property
     def payroll_patterns(self) -> list[str]:
